@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -211,6 +212,10 @@ func (pk *ProviderKeeper) checkAndReactivate() {
 	}
 
 	for _, conn := range toTest {
+		// Skip provider yang di-pin manual (env KEEPER_PIN_DISABLED_PROVIDERS, comma-separated).
+		if pinnedProvider(conn.Provider) {
+			continue
+		}
 		// Test connectivity with 9router Core
 		testRes, err := pk.coreClient.TestProvider(ctx, conn.ID)
 		valid := false
@@ -323,4 +328,16 @@ func (pk *ProviderKeeper) checkAndAutoDisable() {
 			pk.RecordProviderFailure(ctx, conn.ID, conn.Provider, dispName)
 		}
 	}
+}
+
+// pinnedProvider: provider yang di-disable manual (dashboard) tidak boleh di-auto-reactivate.
+// Diset lewat env KEEPER_PIN_DISABLED_PROVIDERS=antigravity,opencode-go (comma-separated).
+func pinnedProvider(provider string) bool {
+	raw := os.Getenv("KEEPER_PIN_DISABLED_PROVIDERS")
+	for _, p := range strings.Split(raw, ",") {
+		if strings.TrimSpace(p) != "" && strings.TrimSpace(p) == provider {
+			return true
+		}
+	}
+	return false
 }
