@@ -558,6 +558,7 @@ type CreateKeyInput struct {
 	RateLimitRPM    int
 	MaxTokensLimit  int
 	DailyTokenQuota int
+	MaxConcurrent   int
 	ExpiresAt       *time.Time
 }
 
@@ -570,6 +571,7 @@ type UpdateKeyInput struct {
 	RateLimitRPM    int
 	MaxTokensLimit  int
 	DailyTokenQuota int
+	MaxConcurrent   int
 	ExpiresAt       *time.Time
 }
 
@@ -609,6 +611,10 @@ func (s *KeyService) CreateKey(ctx context.Context, in CreateKeyInput) (*entity.
 	if dailyQuota < 0 {
 		dailyQuota = 0
 	}
+	maxConcurrent := in.MaxConcurrent
+	if maxConcurrent < 0 {
+		maxConcurrent = 0
+	}
 
 	allowedModels := normalizeAllowedModels(in.AllowedModels)
 	allowedIPs := strings.TrimSpace(in.AllowedIPs)
@@ -623,6 +629,7 @@ func (s *KeyService) CreateKey(ctx context.Context, in CreateKeyInput) (*entity.
 		RateLimitRPM:    rateLimitRPM,
 		MaxTokensLimit:  maxTokensLimit,
 		DailyTokenQuota: dailyQuota,
+		MaxConcurrent:   maxConcurrent,
 		IsActive:        true,
 		ExpiresAt:       in.ExpiresAt,
 	}
@@ -674,6 +681,10 @@ func (s *KeyService) UpdateKey(ctx context.Context, in UpdateKeyInput) (*entity.
 	if dailyQuota < 0 {
 		dailyQuota = 0
 	}
+	maxConcurrent := in.MaxConcurrent
+	if maxConcurrent < 0 {
+		maxConcurrent = 0
+	}
 
 	key.Name = name
 	key.AllowedModels = normalizeAllowedModels(in.AllowedModels)
@@ -681,6 +692,7 @@ func (s *KeyService) UpdateKey(ctx context.Context, in UpdateKeyInput) (*entity.
 	key.RateLimitRPM = rateLimitRPM
 	key.MaxTokensLimit = maxTokensLimit
 	key.DailyTokenQuota = dailyQuota
+	key.MaxConcurrent = maxConcurrent
 	key.ExpiresAt = in.ExpiresAt
 
 	if err := s.store.UpdateAPIKey(ctx, key); err != nil {
