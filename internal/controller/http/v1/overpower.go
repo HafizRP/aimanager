@@ -113,6 +113,7 @@ func (h *Handler) APIKeyBudget(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		MaxTokensLimit  int    `json:"max_tokens_limit"`
 		DailyTokenQuota int    `json:"daily_token_quota"`
+		MaxConcurrent   int    `json:"max_concurrent_requests"`
 		AllowedIPs      string `json:"allowed_ips"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -125,8 +126,11 @@ func (h *Handler) APIKeyBudget(w http.ResponseWriter, r *http.Request) {
 	if payload.DailyTokenQuota < 0 {
 		payload.DailyTokenQuota = 0
 	}
+	if payload.MaxConcurrent < 0 {
+		payload.MaxConcurrent = 0
+	}
 	payload.AllowedIPs = strings.TrimSpace(payload.AllowedIPs)
-	if err := h.repo.UpdateKeyRestrictions(r.Context(), chi.URLParam(r, "id"), payload.MaxTokensLimit, payload.DailyTokenQuota, payload.AllowedIPs); err != nil {
+	if err := h.repo.UpdateKeyRestrictions(r.Context(), chi.URLParam(r, "id"), payload.MaxTokensLimit, payload.DailyTokenQuota, payload.MaxConcurrent, payload.AllowedIPs); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

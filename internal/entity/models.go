@@ -77,6 +77,7 @@ type APIKey struct {
 	RateLimitRPM   int        `json:"rate_limit_rpm"`
 	MaxTokensLimit int        `json:"max_tokens_limit"` // Lifetime token budget; 0 = unlimited
 	DailyTokenQuota int       `json:"daily_token_quota"`  // WIB-day budget; 0 = unlimited
+	MaxConcurrent   int       `json:"max_concurrent_requests"` // In-flight request cap; 0 = unlimited
 	IsActive       bool       `json:"is_active"`
 	CreatedAt      time.Time  `json:"created_at"`
 	LastUsedAt     *time.Time `json:"last_used_at,omitempty"`
