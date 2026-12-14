@@ -187,6 +187,16 @@ func TestAPIKeyOperations(t *testing.T) {
 	if keyWithIP.LastUsedIP != "192.168.1.50" {
 		t.Errorf("expected LastUsedIP 192.168.1.50, got %s", keyWithIP.LastUsedIP)
 	}
+	if err := repo.UpdateKeyRecordGeo(ctx, "key-1", entity.APIKeyRecordGeo{Country: "ID", City: "Jakarta", Region: "JK"}); err != nil {
+		t.Fatalf("UpdateKeyRecordGeo failed: %v", err)
+	}
+	keyGeo, err := repo.GetAPIKeyByKey(ctx, key.Key)
+	if err != nil {
+		t.Fatalf("GetAPIKeyByKey after geo failed: %v", err)
+	}
+	if keyGeo.LastUsedCountry != "ID" || keyGeo.LastUsedCity != "Jakarta" || keyGeo.LastUsedRegion != "JK" {
+		t.Errorf("expected geo ID/Jakarta/JK, got %+v", keyGeo)
+	}
 
 	// 5. Toggle Status
 	if err := repo.ToggleAPIKeyStatus(ctx, "key-1", false); err != nil {

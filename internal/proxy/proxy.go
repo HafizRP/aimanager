@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -471,7 +472,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 			w.WriteHeader(cached.StatusCode)
 			_, _ = w.Write(cached.Body)
 
-			_ = p.repo.UpdateKeyLastUsed(r.Context(), key.ID, clientIP)
+			p.recordKeyUse(r.Context(), key.ID, r)
 			_ = p.repo.CreateRequestLog(r.Context(), &entity.RequestLog{
 				UserID:     user.ID,
 				APIKeyID:   key.ID,
@@ -666,7 +667,7 @@ func (p *GatewayProxy) handleStreamingResponse(w http.ResponseWriter, r *http.Re
 
 	// Deduct tokens and log
 	_ = p.repo.DeductTokens(context.Background(), user.ID, totalTokens)
-	_ = p.repo.UpdateKeyLastUsed(context.Background(), key.ID, clientIP)
+	p.recordKeyUse(context.Background(), key.ID, r)
 	_ = p.repo.UpdateKeyTokenUsage(context.Background(), key.ID, totalTokens)
 	_ = p.repo.CreateRequestLog(context.Background(), &entity.RequestLog{
 		UserID:           user.ID,
@@ -726,7 +727,7 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 
 		// Deduct tokens
 		_ = p.repo.DeductTokens(context.Background(), user.ID, totalTokens)
-		_ = p.repo.UpdateKeyLastUsed(context.Background(), key.ID, clientIP)
+		p.recordKeyUse(context.Background(), key.ID, r)
 		_ = p.repo.UpdateKeyTokenUsage(context.Background(), key.ID, totalTokens)
 
 		// Save response to Exact Match Cache
@@ -878,4 +879,37 @@ func GetClientIP(r *http.Request) string {
 		return host
 	}
 	return strings.TrimSpace(r.RemoteAddr)
+}
+
+// GetClientGeo extracts Cloudflare geo headers. Returns empty struct when
+// headers missing/invalid (local/private calls). Never block/geoip-lookup.
+func GetClientGeo(r *http.Request) entity.APIKeyRecordGeo {
+	country := strings.TrimSpace(r.Header.Get("CF-IPCountry"))
+	if country == "" || country == "XX" || country == "T1" {
+		return entity.APIKeyRecordGeo{}
+	}
+	if len(country) != 2 {
+		return entity.APIKeyRecordGeo{}
+	}
+	var b strings.Builder
+	for _, c := range country {
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			b.WriteRune(c)
+		} else {
+			return entity.APIKeyRecordGeo{}
+		}
+	}
+	cityRaw := r.Header.Get("CF-IPCity")
+	city, _ := url.PathUnescape(cityRaw)
+	city = strings.TrimSpace(city)
+	region := strings.TrimSpace(r.Header.Get("CF-Region-Code"))
+	return entity.APIKeyRecordGeo{Country: strings.ToUpper(b.String()), City: city, Region: region}
+}
+
+// recordKeyUse stamps IP + geo after successful proxy use. Geo only when present.
+func (p *GatewayProxy) recordKeyUse(ctx context.Context, keyID string, r *http.Request) {
+	_ = p.repo.UpdateKeyLastUsed(ctx, keyID, GetClientIP(r))
+	if geo := GetClientGeo(r); geo.Country != "" {
+		_ = p.repo.UpdateKeyRecordGeo(ctx, keyID, geo)
+	}
 }
