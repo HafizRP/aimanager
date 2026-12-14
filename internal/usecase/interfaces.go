@@ -33,6 +33,7 @@ type (
 		ToggleAPIKeyStatus(ctx context.Context, id string, isActive bool) error
 		DeleteAPIKey(ctx context.Context, id string) error
 		UpdateKeyLastUsed(ctx context.Context, id string, ip string) error
+		UpdateKeyRecordGeo(ctx context.Context, id string, geo entity.APIKeyRecordGeo) error
 		UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota int) error
 		UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota int, allowedIPs string) error
 		ResetKeyUsage(ctx context.Context, id string) error
