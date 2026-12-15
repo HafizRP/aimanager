@@ -147,6 +147,21 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 1ac. Endpoint Scope Enforcement (per-key allowed_endpoints; empty = all)
+	if !key.HasEndpointAccess(r.URL.Path) {
+		scope := entity.NormalizeEndpointScope(r.URL.Path)
+		msg := fmt.Sprintf("API key is not permitted to call endpoint scope '%s'. Allowed scopes: %v", scope, key.GetAllowedEndpoints())
+		p.writeJSONError(w, http.StatusForbidden, msg, "endpoint_not_allowed")
+		_ = p.repo.CreateSecurityEvent(ctx, &entity.SecurityEvent{
+			Kind:     "endpoint_blocked",
+			UserID:   user.ID,
+			APIKeyID: key.ID,
+			Detail:   msg,
+			Action:   "blocked",
+		})
+		return
+	}
+
 	// 1b. Rate Limiting Check (Key-level & User-level)
 	if key.RateLimitRPM > 0 {
 		allowed, msg := p.rateLimiter.Allow("key:"+key.ID, key.RateLimitRPM, 0, 0)
