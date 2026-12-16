@@ -39,6 +39,49 @@
   </div>
 </div>
 
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="card-modern p-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-bold text-light mb-0"><i class="bi bi-pie-chart-fill text-indigo me-1"></i> Provider Share</h6>
+        <span class="text-dim small" id="providerShareTotal"></span>
+      </div>
+      <div id="providerShareEmpty" class="text-center text-dim py-4 small" style="display:none;">
+        <i class="bi bi-pie-chart fs-3 d-block mb-2 opacity-50"></i> No provider usage yet
+      </div>
+      <div id="providerShareWrap" style="position:relative; height:240px; display:none;">
+        <canvas id="providerShareChart"></canvas>
+      </div>
+      <div id="providerShareLegend" class="d-flex flex-wrap gap-3 mt-3"></div>
+      <div class="d-flex gap-2 mt-3">
+        <button type="button" class="btn btn-sm btn-modern-ghost provider-share-metric active" data-metric="requests" onclick="setProviderShareMetric('requests')">Requests</button>
+        <button type="button" class="btn btn-sm btn-modern-ghost provider-share-metric" data-metric="tokens" onclick="setProviderShareMetric('tokens')">Tokens</button>
+        <button type="button" class="btn btn-sm btn-modern-ghost provider-share-metric" data-metric="cost" onclick="setProviderShareMetric('cost')">Cost</button>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card-modern p-4 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-bold text-light mb-0"><i class="bi bi-pie-chart-fill text-emerald me-1"></i> Top Models Share</h6>
+        <span class="text-dim small" id="modelShareTotal"></span>
+      </div>
+      <div id="modelShareEmpty" class="text-center text-dim py-4 small" style="display:none;">
+        <i class="bi bi-pie-chart fs-3 d-block mb-2 opacity-50"></i> No model usage yet
+      </div>
+      <div id="modelShareWrap" style="position:relative; height:240px; display:none;">
+        <canvas id="modelShareChart"></canvas>
+      </div>
+      <div id="modelShareLegend" class="d-flex flex-wrap gap-3 mt-3"></div>
+      <div class="d-flex gap-2 mt-3">
+        <button type="button" class="btn btn-sm btn-modern-ghost model-share-metric active" data-metric="requests" onclick="setModelShareMetric('requests')">Requests</button>
+        <button type="button" class="btn btn-sm btn-modern-ghost model-share-metric" data-metric="tokens" onclick="setModelShareMetric('tokens')">Tokens</button>
+        <button type="button" class="btn btn-sm btn-modern-ghost model-share-metric" data-metric="cost" onclick="setModelShareMetric('cost')">Cost</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="card-modern p-0 overflow-hidden mb-4">
   <div class="p-3 d-flex flex-column flex-md-row justify-content-between gap-2 border-bottom border-secondary border-opacity-10">
     <h6 class="fw-bold text-light mb-0">By Model</h6>
@@ -181,6 +224,113 @@ function renderAccounts(d) {
   ).join('') : '<tr><td colspan="3" class="text-dim small">No data.</td></tr>';
 }
 
+const SHARE_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#06b6d4', '#ec4899', '#8b5cf6', '#f43f5e', '#3b82f6'];
+const shareState = {
+  provider: { metric: 'requests', chart: null },
+  model: { metric: 'requests', chart: null },
+};
+
+function shareValue(m, metric) {
+  if (metric === 'tokens') return tokOf(m);
+  if (metric === 'cost') return Number(m.cost) || 0;
+  return reqOf(m);
+}
+function shareFormat(v, metric) {
+  if (metric === 'cost') return '$' + v.toFixed(2);
+  if (metric === 'tokens') return fmt(v) + ' tok';
+  return fmt(v);
+}
+function shareBorder() {
+  return document.documentElement.getAttribute('data-bs-theme') === 'light' ? '#ffffff' : '#101420';
+}
+
+function renderShare(kind, entries) {
+  const st = shareState[kind];
+  const wrap = document.getElementById(kind + 'ShareWrap');
+  const empty = document.getElementById(kind + 'ShareEmpty');
+  const legend = document.getElementById(kind + 'ShareLegend');
+  const totalEl = document.getElementById(kind + 'ShareTotal');
+  const canvas = document.getElementById(kind + 'ShareChart');
+  const slices = entries.slice(0, 7).map(([label, m]) => ({ label, m, value: shareValue(m, st.metric) })).filter(s => s.value > 0);
+  const rest = entries.slice(7).reduce((a, [, m]) => a + shareValue(m, st.metric), 0);
+  if (rest > 0) slices.push({ label: 'Other', m: {}, value: rest });
+  const total = slices.reduce((a, s) => a + s.value, 0);
+  if (!wrap || !canvas) return;
+  if (!slices.length || total <= 0) {
+    wrap.style.display = 'none';
+    if (empty) empty.style.display = '';
+    if (legend) legend.innerHTML = '';
+    if (totalEl) totalEl.textContent = '';
+    return;
+  }
+  wrap.style.display = '';
+  if (empty) empty.style.display = 'none';
+  if (totalEl) totalEl.textContent = shareFormat(total, st.metric) + ' total';
+  const colors = SHARE_COLORS.slice(0, slices.length);
+  const labels = slices.map(s => s.label);
+  const data = slices.map(s => s.value);
+  if (st.chart) {
+    st.chart.data.labels = labels;
+    st.chart.data.datasets[0].data = data;
+    st.chart.data.datasets[0].backgroundColor = colors;
+    st.chart.data.datasets[0].borderColor = shareBorder();
+    st.chart.update();
+  } else if (window.Chart) {
+    st.chart = new Chart(canvas.getContext('2d'), {
+      type: 'doughnut',
+      data: { labels, datasets: [{ data, backgroundColor: colors, borderColor: shareBorder(), borderWidth: 2, hoverOffset: 4 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: '68%',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#18181b', titleColor: '#fafafa', bodyColor: '#93c5fd',
+            borderColor: 'rgba(255, 255, 255, 0.1)', borderWidth: 1, padding: 10,
+            titleFont: { family: 'Geist', weight: '600' }, bodyFont: { family: 'Geist Mono', weight: '500' },
+            callbacks: {
+              label: (ctx) => {
+                const pct = total > 0 ? (ctx.parsed / total * 100).toFixed(1) : '0.0';
+                return ` ${shareFormat(ctx.parsed, st.metric)} (${pct}%)`;
+              }
+            }
+          }
+        }
+      }
+    });
+  }
+  if (legend) {
+    legend.innerHTML = slices.map((s, i) => {
+      const pct = total > 0 ? (s.value / total * 100).toFixed(0) : '0';
+      const short = s.label.length > 22 ? s.label.substring(0, 20) + '…' : s.label;
+      return `<span class="small d-inline-flex align-items-center gap-1" title="${esc(s.label)} — ${shareFormat(s.value, st.metric)} (${pct}%)">
+        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background-color:${colors[i]};"></span>
+        <span class="font-monospace text-light">${esc(short)}</span><span class="text-dim">${pct}%</span></span>`;
+    }).join('');
+  }
+}
+
+function renderProviderShare(d) {
+  const entries = Object.entries(d.byProvider || {}).sort((a, b) => reqOf(b[1]) - reqOf(a[1]));
+  renderShare('provider', entries);
+}
+function renderModelShare(d) {
+  const entries = Object.entries(d.byModel || {}).sort((a, b) => reqOf(b[1]) - reqOf(a[1]));
+  renderShare('model', entries);
+}
+function setShareMetric(kind, metric) {
+  shareState[kind].metric = metric;
+  document.querySelectorAll('.' + kind + '-share-metric').forEach(b => b.classList.toggle('active', b.dataset.metric === metric));
+  if (!usageData) return;
+  if (kind === 'provider') renderProviderShare(usageData); else renderModelShare(usageData);
+}
+function setProviderShareMetric(m) { setShareMetric('provider', m); }
+function setModelShareMetric(m) { setShareMetric('model', m); }
+new MutationObserver(() => {
+  Object.values(shareState).forEach(st => {
+    if (st.chart) { st.chart.data.datasets[0].borderColor = shareBorder(); st.chart.update(); }
+  });
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+
 async function loadUsage() {
   try {
     const res = await fetch('/api/usage/stats');
@@ -189,6 +339,8 @@ async function loadUsage() {
     renderCards(usageData);
     renderProviders(usageData);
     renderTopModels(usageData);
+    renderProviderShare(usageData);
+    renderModelShare(usageData);
     renderFilterOptions();
     renderModels();
     renderAccounts(usageData);
