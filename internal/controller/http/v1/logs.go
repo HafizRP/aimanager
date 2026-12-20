@@ -28,6 +28,7 @@ func (h *Handler) LogsPage(w http.ResponseWriter, r *http.Request) {
 	filterStatus, _ := strconv.Atoi(statusStr)
 	startDate := parseDateParam(r.URL.Query().Get("start_date"), false)
 	endDate := parseDateParam(r.URL.Query().Get("end_date"), true)
+	filterRequestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
 
 	logs, pageInfo, err := h.logs.List(ctx, usecase.LogQuery{
 		Limit:        25,
@@ -36,6 +37,7 @@ func (h *Handler) LogsPage(w http.ResponseWriter, r *http.Request) {
 		UserID:       filterUser,
 		ModelFilter:  filterModel,
 		StatusFilter: filterStatus,
+		RequestID:    filterRequestID,
 		StartDate:    startDate,
 		EndDate:      endDate,
 	})
@@ -68,6 +70,7 @@ func (h *Handler) LogsPage(w http.ResponseWriter, r *http.Request) {
 		"FilterStatus":     filterStatus,
 		"FilterStart":      r.URL.Query().Get("start_date"),
 		"FilterEnd":        r.URL.Query().Get("end_date"),
+		"FilterRequestID":  filterRequestID,
 		"PageInfo":         pageInfo,
 		"LoginAudits":      loginAudits,
 		"TotalLoginAudits": totalLoginAudits,
@@ -90,6 +93,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 	filterStatus, _ := strconv.Atoi(statusStr)
 	startDate := parseDateParam(r.URL.Query().Get("start_date"), false)
 	endDate := parseDateParam(r.URL.Query().Get("end_date"), true)
+	filterRequestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
 
 	logs, pageInfo, err := h.logs.List(ctx, usecase.LogQuery{
 		Limit:        25,
@@ -98,6 +102,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 		UserID:       filterUser,
 		ModelFilter:  filterModel,
 		StatusFilter: filterStatus,
+		RequestID:    filterRequestID,
 		StartDate:    startDate,
 		EndDate:      endDate,
 	})
@@ -121,6 +126,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 		DurationMs       int64  `json:"duration_ms"`
 		ClientIP         string `json:"client_ip"`
 		ErrorMessage     string `json:"error_message"`
+		RequestID        string `json:"request_id"`
 		CreatedAt        string `json:"created_at"`
 	}
 
@@ -141,6 +147,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 			DurationMs:       l.DurationMs,
 			ClientIP:         l.ClientIP,
 			ErrorMessage:     l.ErrorMessage,
+			RequestID:        l.RequestID,
 			CreatedAt:        l.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		})
 	}
@@ -167,6 +174,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 	filterStatus, _ := strconv.Atoi(statusStr)
 	startDate := parseDateParam(r.URL.Query().Get("start_date"), false)
 	endDate := parseDateParam(r.URL.Query().Get("end_date"), true)
+	filterRequestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
 
 	format := strings.ToLower(r.URL.Query().Get("format"))
 	if format != "json" {
@@ -182,6 +190,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 		UserID:       filterUser,
 		ModelFilter:  filterModel,
 		StatusFilter: filterStatus,
+		RequestID:    filterRequestID,
 		StartDate:    startDate,
 		EndDate:      endDate,
 	})
@@ -210,7 +219,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 	_ = writer.Write([]string{
 		"ID", "Timestamp_WIB", "User", "API_Key", "Model", "Method", "Path",
 		"Stream", "Prompt_Tokens", "Completion_Tokens", "Total_Tokens",
-		"Status_Code", "Duration_MS", "Client_IP", "Error_Message",
+		"Status_Code", "Duration_MS", "Client_IP", "Error_Message", "Request_ID",
 	})
 
 	for _, l := range logs {
@@ -231,6 +240,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 			strconv.FormatInt(l.DurationMs, 10),
 			l.ClientIP,
 			l.ErrorMessage,
+			l.RequestID,
 		})
 	}
 }

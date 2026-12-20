@@ -28,6 +28,7 @@ type LogQuery struct {
 	UserID       string
 	ModelFilter  string
 	StatusFilter int
+	RequestID    string    // Exact correlation ID match (X-Request-Id)
 	StartDate    *time.Time // Inclusive lower bound (UTC)
 	EndDate      *time.Time // Inclusive upper bound (UTC)
 }
@@ -40,7 +41,7 @@ func (s *LogService) List(ctx context.Context, q LogQuery) ([]entity.RequestLog,
 	if q.Direction != "prev" && q.Direction != "next" {
 		q.Direction = "next"
 	}
-	return s.store.GetRequestLogsCursor(ctx, q.Limit, q.Cursor, q.Direction, q.UserID, q.ModelFilter, q.StatusFilter, q.StartDate, q.EndDate)
+	return s.store.GetRequestLogsCursor(ctx, q.Limit, q.Cursor, q.Direction, q.UserID, q.ModelFilter, q.StatusFilter, q.StartDate, q.EndDate, strings.TrimSpace(q.RequestID))
 }
 
 // Count returns the total number of stored request logs.

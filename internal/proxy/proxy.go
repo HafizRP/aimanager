@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/rs/zerolog/log"
 
 	"9router-gateway/internal/config"
@@ -89,6 +90,15 @@ func NewGatewayProxy(cfg *config.Config, repo repository.Repository) *GatewayPro
 		},
 	})
 	return p
+}
+
+// requestIDFor returns the chi correlation ID attached to the request context
+// (echoed to clients as X-Request-Id) so request logs can be traced end-to-end.
+func requestIDFor(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	return middleware.GetReqID(r.Context())
 }
 
 // ServeHTTP handles OpenAI/Anthropic-compatible API requests.
@@ -421,6 +431,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode:   http.StatusForbidden,
 				DurationMs:   duration,
 				ClientIP:     clientIP,
+				RequestID:    requestIDFor(r),
 				ErrorMessage: errMsg,
 			})
 			return
@@ -444,6 +455,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 					StatusCode:   http.StatusForbidden,
 					DurationMs:   duration,
 					ClientIP:     clientIP,
+					RequestID:    requestIDFor(r),
 					ErrorMessage: errMsg,
 				})
 				return
@@ -482,6 +494,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode: cached.StatusCode,
 				DurationMs: 1,
 				ClientIP:   clientIP,
+				RequestID:  requestIDFor(r),
 			})
 			return
 		}
@@ -547,6 +560,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 			StatusCode:   http.StatusBadGateway,
 			DurationMs:   duration,
 			ClientIP:     clientIP,
+			RequestID:    requestIDFor(r),
 			ErrorMessage: errMsg,
 		})
 		return
@@ -681,6 +695,7 @@ func (p *GatewayProxy) handleStreamingResponse(w http.ResponseWriter, r *http.Re
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		RequestID:        requestIDFor(r),
 		RequestBody:      reqBody,
 		ResponseText:     completionSB.String(),
 	})
@@ -765,6 +780,7 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		RequestID:        requestIDFor(r),
 		ErrorMessage:     errMsg,
 		RequestBody:      reqBody,
 		ResponseText:     extractCompletionText(respBytes),

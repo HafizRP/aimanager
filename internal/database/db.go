@@ -169,6 +169,8 @@ func migrate(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN daily_token_quota INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN request_body TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN response_text TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN request_id TEXT DEFAULT '';`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_request_logs_request_id ON request_logs(request_id);`)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS security_events (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		kind TEXT NOT NULL,
