@@ -44,7 +44,7 @@ type (
 	RequestLogStore interface {
 		CreateRequestLog(ctx context.Context, log *entity.RequestLog) error
 		GetRequestLogs(ctx context.Context, limit, offset int, userID, modelFilter string, statusFilter int) ([]entity.RequestLog, int, error)
-		GetRequestLogsCursor(ctx context.Context, limit int, cursor, direction, userID, modelFilter string, statusFilter int, startDate, endDate *time.Time) ([]entity.RequestLog, *entity.CursorPageInfo, error)
+		GetRequestLogsCursor(ctx context.Context, limit int, cursor, direction, userID, modelFilter string, statusFilter int, startDate, endDate *time.Time, requestID string) ([]entity.RequestLog, *entity.CursorPageInfo, error)
 		GetRequestLogByID(ctx context.Context, id int64) (*entity.RequestLog, error)
 		CountRequestLogs(ctx context.Context) (int64, error)
 		PurgeRequestLogsBefore(ctx context.Context, before time.Time) (int64, error)

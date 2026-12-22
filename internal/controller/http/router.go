@@ -26,6 +26,16 @@ func NewRouter(cfg *config.Config, db *sql.DB, repo repository.Repository, h *v1
 
 	// Middlewares
 	r.Use(middleware.RequestID)
+	// Echo the correlation ID on every response so clients can quote it when
+	// reporting failures; the same value is persisted in request_logs.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if rid := middleware.GetReqID(r.Context()); rid != "" {
+				w.Header().Set("X-Request-Id", rid)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.RealIP)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +55,7 @@ func NewRouter(cfg *config.Config, db *sql.DB, repo repository.Repository, h *v1
 				event.
 					Str("method", r.Method).
 					Str("path", r.URL.Path).
+					Str("request_id", middleware.GetReqID(r.Context())).
 					Int("status", status).
 					Int("bytes", ww.BytesWritten()).
 					Dur("latency", time.Since(t1)).

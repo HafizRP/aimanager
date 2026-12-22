@@ -3349,3 +3349,79 @@ func TestAPIReplayExport(t *testing.T) {
 		}
 	})
 }
+
+func TestLogsPageRequestIDFilter(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(filepath.Join(tempDir, "test.db"))
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.Close()
+
+	repo := repository.NewSQLiteRepo(db)
+	cfg := &config.Config{
+		SessionSecret: "test-secret-12345678901234567890",
+		Port:          20129,
+	}
+	h, err := NewHandler(cfg, repo, nil, nil)
+	if err != nil {
+		t.Fatalf("NewHandler failed: %v", err)
+	}
+
+	ctx := context.Background()
+	admin := &entity.User{
+		ID: "u-rid-admin", Username: "ridadmin", Name: "RID Admin",
+		PasswordHash: "h", Role: "admin", AllowedModels: `["*"]`, IsActive: true,
+	}
+	if err := repo.CreateUser(ctx, admin); err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+	for _, l := range []*entity.RequestLog{
+		{UserID: admin.ID, APIKeyID: "key-rid", Model: "ag/target-model", Method: "POST", Path: "/v1/chat/completions", StatusCode: 200, RequestID: "req-target-123"},
+		{UserID: admin.ID, APIKeyID: "key-rid", Model: "ag/other-model", Method: "POST", Path: "/v1/chat/completions", StatusCode: 502, RequestID: "req-other-456"},
+	} {
+		if err := repo.CreateRequestLog(ctx, l); err != nil {
+			t.Fatalf("CreateRequestLog failed: %v", err)
+		}
+	}
+
+	// Page render honors the request_id query filter.
+	req := httptest.NewRequest(http.MethodGet, "/logs?request_id=req-target-123", nil)
+	req = req.WithContext(context.WithValue(ctx, userContextKey, admin))
+	rr := httptest.NewRecorder()
+	h.LogsPage(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for logs page, got %d", rr.Code)
+	}
+	body := rr.Body.String()
+	if !strings.Contains(body, "ag/target-model") {
+		t.Errorf("expected matching log row to render")
+	}
+	if strings.Contains(body, "ag/other-model") {
+		t.Errorf("expected non-matching log row to be filtered out")
+	}
+	if !strings.Contains(body, `id="filterRequestId"`) {
+		t.Errorf("expected Request ID filter input to render")
+	}
+
+	// JSON polling endpoint honors the same filter.
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/logs?request_id=req-target-123", nil)
+	apiReq = apiReq.WithContext(context.WithValue(ctx, userContextKey, admin))
+	apiRR := httptest.NewRecorder()
+	h.APILogs(apiRR, apiReq)
+	if apiRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for /api/logs, got %d", apiRR.Code)
+	}
+	var payload struct {
+		Logs []struct {
+			Model     string `json:"model"`
+			RequestID string `json:"request_id"`
+		} `json:"logs"`
+	}
+	if err := json.Unmarshal(apiRR.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("failed to decode /api/logs response: %v", err)
+	}
+	if len(payload.Logs) != 1 || payload.Logs[0].RequestID != "req-target-123" {
+		t.Fatalf("expected exactly the req-target-123 row, got %+v", payload.Logs)
+	}
+}

@@ -480,6 +480,49 @@ func TestRequestLogPayloadRoundtrip(t *testing.T) {
 	}
 }
 
+func TestRequestLogRequestIDPersistedAndFiltered(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	logs := []*entity.RequestLog{
+		{UserID: "user-rid", APIKeyID: "key-rid", Path: "/v1/chat/completions", Method: "POST", Model: "ag/gemini-3.8-flash", StatusCode: 200, RequestID: "req-aaa111"},
+		{UserID: "user-rid", APIKeyID: "key-rid", Path: "/v1/chat/completions", Method: "POST", Model: "ag/gemini-3.8-flash", StatusCode: 502, RequestID: "req-bbb222"},
+	}
+	for _, l := range logs {
+		if err := repo.CreateRequestLog(ctx, l); err != nil {
+			t.Fatalf("CreateRequestLog failed: %v", err)
+		}
+	}
+
+	// Filter by exact request_id returns only the matching row.
+	found, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, nil, nil, "req-bbb222")
+	if err != nil {
+		t.Fatalf("GetRequestLogsCursor(request_id) failed: %v", err)
+	}
+	if len(found) != 1 || found[0].RequestID != "req-bbb222" {
+		t.Fatalf("expected exactly the req-bbb222 log, got %+v", found)
+	}
+
+	// Full row (payload query) carries the request_id too.
+	row, err := repo.GetRequestLogByID(ctx, found[0].ID)
+	if err != nil {
+		t.Fatalf("GetRequestLogByID failed: %v", err)
+	}
+	if row.RequestID != "req-bbb222" {
+		t.Errorf("expected RequestID req-bbb222, got %q", row.RequestID)
+	}
+
+	// Empty filter returns both.
+	all, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, nil, nil, "")
+	if err != nil {
+		t.Fatalf("GetRequestLogsCursor(no filter) failed: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("expected 2 logs without request_id filter, got %d", len(all))
+	}
+}
+
 func TestRequestLogsDateRangeFilter(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)
 	defer cleanup()
@@ -512,7 +555,7 @@ func TestRequestLogsDateRangeFilter(t *testing.T) {
 	start := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 0, 0, 0, 0, loc)
 	end := start.Add(24*time.Hour - time.Second)
 
-	logs, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, &start, &end)
+	logs, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, &start, &end, "")
 	if err != nil {
 		t.Fatalf("GetRequestLogsCursor failed: %v", err)
 	}
@@ -521,7 +564,7 @@ func TestRequestLogsDateRangeFilter(t *testing.T) {
 	}
 
 	// No bounds returns all rows.
-	logsAll, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, nil, nil)
+	logsAll, _, err := repo.GetRequestLogsCursor(ctx, 100, "", "next", "", "", 0, nil, nil, "")
 	if err != nil {
 		t.Fatalf("GetRequestLogsCursor (no bounds) failed: %v", err)
 	}

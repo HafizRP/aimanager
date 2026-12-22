@@ -248,6 +248,7 @@ type RequestLog struct {
 	ClientIP         string    `json:"client_ip"`
 	UserAgent        string    `json:"user_agent,omitempty"`
 	ErrorMessage     string    `json:"error_message,omitempty"`
+	RequestID        string    `json:"request_id,omitempty"`
 	RequestBody      string    `json:"request_body,omitempty"`
 	ResponseText     string    `json:"response_text,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`

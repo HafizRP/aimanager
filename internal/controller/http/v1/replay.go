@@ -78,6 +78,7 @@ func (h *Handler) APIReplaySource(w http.ResponseWriter, r *http.Request) {
 		"duration_ms":       l.DurationMs,
 		"client_ip":         l.ClientIP,
 		"error_message":     l.ErrorMessage,
+		"request_id":        l.RequestID,
 		"request_body":      l.RequestBody,
 		"response_text":     l.ResponseText,
 		"status_code":       l.StatusCode,
