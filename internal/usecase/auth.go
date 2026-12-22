@@ -559,6 +559,7 @@ type CreateKeyInput struct {
 	RateLimitRPM     int
 	MaxTokensLimit   int
 	DailyTokenQuota  int
+	MaxConcurrent    int
 	ExpiresAt        *time.Time
 }
 
@@ -572,6 +573,7 @@ type UpdateKeyInput struct {
 	RateLimitRPM     int
 	MaxTokensLimit   int
 	DailyTokenQuota  int
+	MaxConcurrent    int
 	ExpiresAt        *time.Time
 }
 
@@ -611,6 +613,10 @@ func (s *KeyService) CreateKey(ctx context.Context, in CreateKeyInput) (*entity.
 	if dailyQuota < 0 {
 		dailyQuota = 0
 	}
+	maxConcurrent := in.MaxConcurrent
+	if maxConcurrent < 0 {
+		maxConcurrent = 0
+	}
 
 	allowedModels := normalizeAllowedModels(in.AllowedModels)
 	allowedEndpoints, epErr := normalizeAllowedEndpoints(in.AllowedEndpoints)
@@ -620,18 +626,19 @@ func (s *KeyService) CreateKey(ctx context.Context, in CreateKeyInput) (*entity.
 	allowedIPs := strings.TrimSpace(in.AllowedIPs)
 
 	key := &entity.APIKey{
-		ID:              uuid.New().String(),
-		UserID:          in.UserID,
-		Key:             finalKey,
-		Name:            name,
-		AllowedModels:   allowedModels,
+		ID:               uuid.New().String(),
+		UserID:           in.UserID,
+		Key:              finalKey,
+		Name:             name,
+		AllowedModels:    allowedModels,
 		AllowedEndpoints: allowedEndpoints,
-		AllowedIPs:     allowedIPs,
-		RateLimitRPM:    rateLimitRPM,
-		MaxTokensLimit:  maxTokensLimit,
-		DailyTokenQuota: dailyQuota,
-		IsActive:        true,
-		ExpiresAt:       in.ExpiresAt,
+		AllowedIPs:       allowedIPs,
+		RateLimitRPM:     rateLimitRPM,
+		MaxTokensLimit:   maxTokensLimit,
+		DailyTokenQuota:  dailyQuota,
+		MaxConcurrent:    maxConcurrent,
+		IsActive:         true,
+		ExpiresAt:        in.ExpiresAt,
 	}
 
 	if err := s.store.CreateAPIKey(ctx, key); err != nil {
@@ -681,6 +688,10 @@ func (s *KeyService) UpdateKey(ctx context.Context, in UpdateKeyInput) (*entity.
 	if dailyQuota < 0 {
 		dailyQuota = 0
 	}
+	maxConcurrent := in.MaxConcurrent
+	if maxConcurrent < 0 {
+		maxConcurrent = 0
+	}
 
 	allowedEndpoints, epErr := normalizeAllowedEndpoints(in.AllowedEndpoints)
 	if epErr != nil {
@@ -694,6 +705,7 @@ func (s *KeyService) UpdateKey(ctx context.Context, in UpdateKeyInput) (*entity.
 	key.RateLimitRPM = rateLimitRPM
 	key.MaxTokensLimit = maxTokensLimit
 	key.DailyTokenQuota = dailyQuota
+	key.MaxConcurrent = maxConcurrent
 	key.ExpiresAt = in.ExpiresAt
 
 	if err := s.store.UpdateAPIKey(ctx, key); err != nil {

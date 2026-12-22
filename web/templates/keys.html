@@ -205,7 +205,7 @@
                 {{ if .LastUsedAt }}
                   <div>{{ formatDate .LastUsedAt }}</div>
                   {{ if .LastUsedIP }}
-                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}</div>
+                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}{{ if .LastUsedCountry }} · {{ .LastUsedCountry }}{{ if .LastUsedCity }} · {{ .LastUsedCity }}{{ end }}{{ if .LastUsedRegion }} ({{ .LastUsedRegion }}){{ end }}{{ end }}</div>
                   {{ end }}
                 {{ else }}
                   <span class="text-secondary opacity-60">Never</span>
@@ -229,6 +229,7 @@
                           data-rpm="{{ .RateLimitRPM }}"
                           data-max="{{ .MaxTokensLimit }}"
                           data-daily="{{ .DailyTokenQuota }}"
+                          data-concurrent="{{ .MaxConcurrent }}"
                           data-expires="{{ if .ExpiresAt }}{{ .ExpiresAt.Format "2006-01-02T15:04" }}{{ end }}"
                           data-bs-toggle="modal" data-bs-target="#editKeyModal" title="Edit API Key Configuration">
                     <i class="bi bi-pencil-square"></i>
@@ -236,7 +237,7 @@
                   <!-- Clone / Duplicate Key -->
                   <button type="button" class="btn-modern-ghost py-1 px-2 text-primary btn-clone-key"
                           data-id="{{ .ID }}" data-name="{{ .Name }}" data-models="{{ .AllowedModels }}" data-endpoints="{{ .AllowedEndpoints }}" data-ips="{{ .AllowedIPs }}"
-                          data-rpm="{{ .RateLimitRPM }}" data-max="{{ .MaxTokensLimit }}" data-daily="{{ .DailyTokenQuota }}"
+                          data-rpm="{{ .RateLimitRPM }}" data-max="{{ .MaxTokensLimit }}" data-daily="{{ .DailyTokenQuota }}" data-concurrent="{{ .MaxConcurrent }}"
                           data-bs-toggle="modal" data-bs-target="#cloneKeyModal" title="Clone / Duplicate Key">
                     <i class="bi bi-copy"></i>
                   </button>
@@ -367,6 +368,11 @@
             <div class="text-dim small mt-1">Resets at midnight WIB. Requests are rejected with HTTP 429 once exhausted.</div>
           </div>
           <div class="mb-3">
+            <label class="form-label small text-muted">Max Concurrent Requests (Optional)</label>
+            <input type="number" name="max_concurrent_requests" class="form-control form-control-modern font-monospace" placeholder="0 = Unlimited" value="0" min="0">
+            <div class="text-dim small mt-1">In-flight requests allowed simultaneously for this key. Excess requests are rejected with HTTP 429.</div>
+          </div>
+          <div class="mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
               <label class="form-label small text-muted mb-0">Expires At (Optional)</label>
               <div class="d-flex align-items-center gap-1 font-monospace" style="font-size: 0.72rem;">
@@ -458,6 +464,11 @@
             <label class="form-label small text-muted">Daily Budget WIB (0 = Unlimited)</label>
             <input type="number" id="editKeyDaily" name="daily_token_quota" class="form-control form-control-modern font-monospace" min="0">
             <div class="text-dim small mt-1">Resets at midnight WIB.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small text-muted">Max Concurrent Requests (0 = Unlimited)</label>
+            <input type="number" id="editKeyConcurrent" name="max_concurrent_requests" class="form-control form-control-modern font-monospace" min="0">
+            <div class="text-dim small mt-1">In-flight requests allowed simultaneously for this key.</div>
           </div>
           <div class="mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
@@ -968,6 +979,7 @@ document.querySelectorAll(".btn-edit-key").forEach(btn => {
     document.getElementById("editKeyRPM").value = this.getAttribute("data-rpm") || 0;
     document.getElementById("editKeyMax").value = this.getAttribute("data-max") || 0;
     document.getElementById("editKeyDaily").value = this.getAttribute("data-daily") || 0;
+    document.getElementById("editKeyConcurrent").value = this.getAttribute("data-concurrent") || 0;
     document.getElementById("editKeyExpires").value = this.getAttribute("data-expires") || "";
   });
 });
@@ -1008,6 +1020,7 @@ async function saveBudget() {
       body: JSON.stringify({
         max_tokens_limit: parseInt(document.getElementById("budgetMax").value, 10) || 0,
         daily_token_quota: parseInt(document.getElementById("budgetDaily").value, 10) || 0,
+        max_concurrent_requests: parseInt((document.getElementById("budgetConcurrent") || {}).value, 10) || 0,
         allowed_ips: document.getElementById("budgetIPs").value.trim()
       })
     });
@@ -1086,7 +1099,7 @@ function renderKeyStats(data) {
     }
   }
   document.getElementById("keyStatsRPM").textContent = k.rate_limit_rpm > 0 ? `${k.rate_limit_rpm}/m` : "Unlimited";
-  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}` : "No recent IP";
+  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}${k.last_used_country ? ' · ' + k.last_used_country + (k.last_used_city ? ' · ' + k.last_used_city : '') + (k.last_used_region ? ' (' + k.last_used_region + ')' : '') : ''}` : "No recent IP";
 
   // 2. KPI Cards
   document.getElementById("keyStatsTotalReqs").textContent = fmtNum(s.total_requests);

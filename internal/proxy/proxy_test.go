@@ -34,6 +34,42 @@ func TestParseAllowedModels(t *testing.T) {
 	}
 }
 
+func TestGetClientGeo(t *testing.T) {
+	// valid CF headers
+	r1 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r1.Header.Set("CF-IPCountry", "id")
+	r1.Header.Set("CF-IPCity", "Jakarta")
+	r1.Header.Set("CF-Region-Code", "JK")
+	g1 := GetClientGeo(r1)
+	if g1.Country != "ID" || g1.City != "Jakarta" || g1.Region != "JK" {
+		t.Errorf("expected ID/Jakarta/JK, got %+v", g1)
+	}
+	// XX sentinel -> empty
+	r2 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r2.Header.Set("CF-IPCountry", "XX")
+	if g2 := GetClientGeo(r2); g2.Country != "" {
+		t.Errorf("expected empty for XX, got %+v", g2)
+	}
+	// missing headers -> empty
+	r3 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	if g3 := GetClientGeo(r3); g3.Country != "" {
+		t.Errorf("expected empty for missing, got %+v", g3)
+	}
+	// invalid country length -> empty
+	r4 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r4.Header.Set("CF-IPCountry", "IDN")
+	if g4 := GetClientGeo(r4); g4.Country != "" {
+		t.Errorf("expected empty for invalid length, got %+v", g4)
+	}
+	// URL-encoded city decoded
+	r5 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r5.Header.Set("CF-IPCountry", "US")
+	r5.Header.Set("CF-IPCity", "San%20Francisco")
+	if g5 := GetClientGeo(r5); g5.City != "San Francisco" {
+		t.Errorf("expected decoded city, got %q", g5.City)
+	}
+}
+
 func TestHasWildcard(t *testing.T) {
 	if !entity.HasWildcard([]string{"*"}) {
 		t.Error("expected wildcard true for ['*']")
