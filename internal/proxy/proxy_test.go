@@ -34,6 +34,42 @@ func TestParseAllowedModels(t *testing.T) {
 	}
 }
 
+func TestGetClientGeo(t *testing.T) {
+	// valid CF headers
+	r1 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r1.Header.Set("CF-IPCountry", "id")
+	r1.Header.Set("CF-IPCity", "Jakarta")
+	r1.Header.Set("CF-Region-Code", "JK")
+	g1 := GetClientGeo(r1)
+	if g1.Country != "ID" || g1.City != "Jakarta" || g1.Region != "JK" {
+		t.Errorf("expected ID/Jakarta/JK, got %+v", g1)
+	}
+	// XX sentinel -> empty
+	r2 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r2.Header.Set("CF-IPCountry", "XX")
+	if g2 := GetClientGeo(r2); g2.Country != "" {
+		t.Errorf("expected empty for XX, got %+v", g2)
+	}
+	// missing headers -> empty
+	r3 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	if g3 := GetClientGeo(r3); g3.Country != "" {
+		t.Errorf("expected empty for missing, got %+v", g3)
+	}
+	// invalid country length -> empty
+	r4 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r4.Header.Set("CF-IPCountry", "IDN")
+	if g4 := GetClientGeo(r4); g4.Country != "" {
+		t.Errorf("expected empty for invalid length, got %+v", g4)
+	}
+	// URL-encoded city decoded
+	r5 := httptest.NewRequest(http.MethodGet, "/v1/chat", nil)
+	r5.Header.Set("CF-IPCountry", "US")
+	r5.Header.Set("CF-IPCity", "San%20Francisco")
+	if g5 := GetClientGeo(r5); g5.City != "San Francisco" {
+		t.Errorf("expected decoded city, got %q", g5.City)
+	}
+}
+
 func TestHasWildcard(t *testing.T) {
 	if !entity.HasWildcard([]string{"*"}) {
 		t.Error("expected wildcard true for ['*']")
@@ -43,6 +79,47 @@ func TestHasWildcard(t *testing.T) {
 	}
 	if entity.HasWildcard([]string{"model-a", "model-b"}) {
 		t.Error("expected wildcard false when '*' is not in slice")
+	}
+}
+
+func TestAPIKey_HasEndpointAccess(t *testing.T) {
+	// Unrestricted: empty scope allows everything.
+	kAll := &entity.APIKey{}
+	for _, p := range []string{"/v1/chat/completions", "/v1/models", "/v1/messages", "/v1/embeddings", "/api/v1/chat/completions"} {
+		if !kAll.HasEndpointAccess(p) {
+			t.Errorf("unrestricted key should allow %s", p)
+		}
+	}
+
+	// Scoped to chat + models only.
+	kScoped := &entity.APIKey{AllowedEndpoints: `["chat","models"]`}
+	for _, p := range []string{"/v1/chat/completions", "/v1/models", "/api/v1/models", "chat"} {
+		if !kScoped.HasEndpointAccess(p) {
+			t.Errorf("chat/models-scoped key should allow %s", p)
+		}
+	}
+	for _, p := range []string{"/v1/messages", "/v1/embeddings", "/v1/responses"} {
+		if p != "/v1/responses" && kScoped.HasEndpointAccess(p) {
+			t.Errorf("chat/models-scoped key should block %s", p)
+		}
+	}
+	// /responses normalizes to chat.
+	if !kScoped.HasEndpointAccess("/v1/responses") {
+		t.Error("chat-scoped key should allow /v1/responses (chat scope)")
+	}
+
+	// Case-insensitive tokens.
+	kUpper := &entity.APIKey{AllowedEndpoints: `["CHAT"]`}
+	if !kUpper.HasEndpointAccess("/v1/chat/completions") {
+		t.Error("uppercase CHAT scope should allow chat")
+	}
+
+	// Normalize + token helpers.
+	if got := entity.NormalizeEndpointScope("/api/v1/messages"); got != entity.EndpointMessages {
+		t.Errorf("NormalizeEndpointScope messages = %q", got)
+	}
+	if !entity.IsEndpointScopeToken("embeddings") || entity.IsEndpointScopeToken("bogus") {
+		t.Error("IsEndpointScopeToken mismatch")
 	}
 }
 

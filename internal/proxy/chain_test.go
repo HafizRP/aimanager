@@ -221,3 +221,75 @@ func TestAuthMiddleware_IPWhitelist(t *testing.T) {
 		t.Errorf("expected errorType 'unauthorized_client_ip', got %q", ctx2.ErrorType)
 	}
 }
+
+func TestAuthMiddleware_EndpointScope(t *testing.T) {
+	db, err := database.InitDB(":memory:")
+	if err != nil {
+		t.Fatalf("InitDB failed: %v", err)
+	}
+	defer db.Close()
+
+	repo := repository.NewSQLiteRepo(db)
+	ctx := context.Background()
+
+	user := &entity.User{
+		ID:           "u-ep-test",
+		Username:     "eptest",
+		Name:         "Endpoint Test",
+		PasswordHash: "hash123",
+		Role:         "user",
+		IsActive:     true,
+	}
+	if err := repo.CreateUser(ctx, user); err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+
+	key := &entity.APIKey{
+		ID:               "k-ep-test",
+		UserID:           user.ID,
+		Key:              "sk-gw-ep-test-key",
+		Name:             "Endpoint Test Key",
+		AllowedEndpoints: `["chat","models"]`,
+		IsActive:         true,
+	}
+	if err := repo.CreateAPIKey(ctx, key); err != nil {
+		t.Fatalf("CreateAPIKey failed: %v", err)
+	}
+
+	// Round-trip: stored scope must survive Create+Get.
+	stored, err := repo.GetAPIKeyByKey(ctx, key.Key)
+	if err != nil {
+		t.Fatalf("GetAPIKeyByKey failed: %v", err)
+	}
+	if stored.AllowedEndpoints != `["chat","models"]` {
+		t.Fatalf("AllowedEndpoints round-trip = %q", stored.AllowedEndpoints)
+	}
+
+	mw := NewAuthMiddleware(repo)
+
+	// Allowed: chat completions proceeds.
+	w1 := httptest.NewRecorder()
+	req1 := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx1 := &PipelineContext{Context: ctx, Writer: w1, Request: req1, RawAPIKey: key.Key, ClientIP: "203.0.113.1"}
+	proceeded1 := false
+	_ = mw.Handle(ctx1, func(c *PipelineContext) error { proceeded1 = true; return nil })
+	if !proceeded1 {
+		t.Fatal("expected chat request to proceed for chat-scoped key")
+	}
+
+	// Blocked: embeddings returns 403 endpoint_not_allowed.
+	w2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
+	ctx2 := &PipelineContext{Context: ctx, Writer: w2, Request: req2, RawAPIKey: key.Key, ClientIP: "203.0.113.1"}
+	proceeded2 := false
+	_ = mw.Handle(ctx2, func(c *PipelineContext) error { proceeded2 = true; return nil })
+	if proceeded2 {
+		t.Fatal("expected embeddings request to be blocked for chat/models-scoped key")
+	}
+	if w2.Code != http.StatusForbidden {
+		t.Errorf("expected 403 Forbidden, got %d", w2.Code)
+	}
+	if ctx2.ErrorType != "endpoint_not_allowed" {
+		t.Errorf("expected errorType 'endpoint_not_allowed', got %q", ctx2.ErrorType)
+	}
+}

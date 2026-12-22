@@ -52,6 +52,14 @@ func (m *AuthMiddleware) Handle(ctx *PipelineContext, next NextFunc) error {
 		return nil
 	}
 
+	if !key.HasEndpointAccess(ctx.Request.URL.Path) {
+		scope := entity.NormalizeEndpointScope(ctx.Request.URL.Path)
+		msg := fmt.Sprintf("API key is not permitted to call endpoint scope '%s'. Allowed scopes: %v", scope, key.GetAllowedEndpoints())
+		ctx.WriteJSONError(http.StatusForbidden, msg, "endpoint_not_allowed")
+		_ = m.repo.CreateSecurityEvent(ctx.Context, &entity.SecurityEvent{Kind: "endpoint_blocked", UserID: user.ID, APIKeyID: key.ID, Detail: msg, Action: "blocked"})
+		return nil
+	}
+
 	ctx.APIKey = key
 	ctx.User = user
 	return next(ctx)
@@ -94,11 +102,12 @@ func (m *RateLimitMiddleware) Handle(ctx *PipelineContext, next NextFunc) error 
 
 // QuotaGuardMiddleware enforces lifetime and daily WIB token quotas.
 type QuotaGuardMiddleware struct {
-	repo repository.Repository
+	repo    repository.Repository
+	limiter *ConcurrencyLimiter
 }
 
 func NewQuotaGuardMiddleware(repo repository.Repository) *QuotaGuardMiddleware {
-	return &QuotaGuardMiddleware{repo: repo}
+	return &QuotaGuardMiddleware{repo: repo, limiter: NewConcurrencyLimiter()}
 }
 
 func (m *QuotaGuardMiddleware) Name() string {
@@ -134,6 +143,17 @@ func (m *QuotaGuardMiddleware) Handle(ctx *PipelineContext, next NextFunc) error
 			msg := fmt.Sprintf("API key token budget exhausted (%d / %d tokens used). Contact admin to increase the budget.", key.TokenUsage, key.MaxTokensLimit)
 			ctx.WriteJSONError(http.StatusTooManyRequests, msg, "insufficient_quota")
 			return nil
+		}
+
+		// Per-key concurrency cap (in-flight requests; 0 = unlimited)
+		if key.MaxConcurrent > 0 && m.limiter != nil {
+			release, ok := m.limiter.Acquire(key.ID, key.MaxConcurrent)
+			if !ok {
+				msg := fmt.Sprintf("API key concurrency limit reached (%d in-flight requests). Retry when in-flight requests complete.", key.MaxConcurrent)
+				ctx.WriteJSONError(http.StatusTooManyRequests, msg, "concurrency_limit_exceeded")
+				return nil
+			}
+			defer release()
 		}
 
 		// Daily key budget (WIB)
@@ -181,6 +201,7 @@ func (m *ModelAccessMiddleware) Handle(ctx *PipelineContext, next NextFunc) erro
 			StatusCode:   http.StatusForbidden,
 			DurationMs:   time.Since(ctx.StartTime).Milliseconds(),
 			ClientIP:     ctx.ClientIP,
+			UserAgent:    ctx.Request.UserAgent(),
 			ErrorMessage: errMsg,
 		})
 		return nil
@@ -200,6 +221,7 @@ func (m *ModelAccessMiddleware) Handle(ctx *PipelineContext, next NextFunc) erro
 				StatusCode:   http.StatusForbidden,
 				DurationMs:   time.Since(ctx.StartTime).Milliseconds(),
 				ClientIP:     ctx.ClientIP,
+				UserAgent:    ctx.Request.UserAgent(),
 				ErrorMessage: errMsg,
 			})
 			return nil

@@ -191,17 +191,20 @@ func (h *Handler) CreateKey(w http.ResponseWriter, r *http.Request) {
 	rateLimitRPM, _ := strconv.Atoi(r.FormValue("rate_limit_rpm"))
 	maxTokensLimit, _ := strconv.Atoi(r.FormValue("max_tokens_limit"))
 	dailyQuota, _ := strconv.Atoi(r.FormValue("daily_token_quota"))
+	maxConcurrent, _ := strconv.Atoi(r.FormValue("max_concurrent_requests"))
 
 	key, err := h.keys.CreateKey(ctx, usecase.CreateKeyInput{
-		UserID:          userID,
-		Name:            strings.TrimSpace(r.FormValue("name")),
-		CustomKey:       strings.TrimSpace(r.FormValue("custom_key")),
-		AllowedModels:   strings.TrimSpace(r.FormValue("allowed_models")),
-		AllowedIPs:     strings.TrimSpace(r.FormValue("allowed_ips")),
-		RateLimitRPM:    rateLimitRPM,
-		MaxTokensLimit:  maxTokensLimit,
-		DailyTokenQuota: dailyQuota,
-		ExpiresAt:       expiresAt,
+		UserID:           userID,
+		Name:             strings.TrimSpace(r.FormValue("name")),
+		CustomKey:        strings.TrimSpace(r.FormValue("custom_key")),
+		AllowedModels:    strings.TrimSpace(r.FormValue("allowed_models")),
+		AllowedEndpoints: strings.TrimSpace(r.FormValue("allowed_endpoints")),
+		AllowedIPs:       strings.TrimSpace(r.FormValue("allowed_ips")),
+		RateLimitRPM:     rateLimitRPM,
+		MaxTokensLimit:   maxTokensLimit,
+		DailyTokenQuota:  dailyQuota,
+		MaxConcurrent:    maxConcurrent,
+		ExpiresAt:        expiresAt,
 	})
 	if err != nil {
 		http.Redirect(w, r, redirectURL+"?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
@@ -258,13 +261,15 @@ func (h *Handler) EditKey(w http.ResponseWriter, r *http.Request) {
 
 	if isJSON && strings.Contains(r.Header.Get("Content-Type"), "application/json") {
 		var payload struct {
-			Name            string `json:"name"`
-			AllowedModels   string `json:"allowed_models"`
-			AllowedIPs      string `json:"allowed_ips"`
-			RateLimitRPM    int    `json:"rate_limit_rpm"`
-			MaxTokensLimit  int    `json:"max_tokens_limit"`
-			DailyTokenQuota int    `json:"daily_token_quota"`
-			ExpiresAt       string `json:"expires_at"`
+			Name             string `json:"name"`
+			AllowedModels    string `json:"allowed_models"`
+			AllowedEndpoints string `json:"allowed_endpoints"`
+			AllowedIPs       string `json:"allowed_ips"`
+			RateLimitRPM     int    `json:"rate_limit_rpm"`
+			MaxTokensLimit   int    `json:"max_tokens_limit"`
+			DailyTokenQuota  int    `json:"daily_token_quota"`
+			MaxConcurrent    int    `json:"max_concurrent_requests"`
+			ExpiresAt        string `json:"expires_at"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			w.Header().Set("Content-Type", "application/json")
@@ -274,10 +279,12 @@ func (h *Handler) EditKey(w http.ResponseWriter, r *http.Request) {
 		}
 		in.Name = payload.Name
 		in.AllowedModels = payload.AllowedModels
+		in.AllowedEndpoints = payload.AllowedEndpoints
 		in.AllowedIPs = payload.AllowedIPs
 		in.RateLimitRPM = payload.RateLimitRPM
 		in.MaxTokensLimit = payload.MaxTokensLimit
 		in.DailyTokenQuota = payload.DailyTokenQuota
+		in.MaxConcurrent = payload.MaxConcurrent
 		if strings.TrimSpace(payload.ExpiresAt) != "" {
 			parsed, err := parseExpiryInput(payload.ExpiresAt)
 			if err != nil {
@@ -292,10 +299,12 @@ func (h *Handler) EditKey(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		in.Name = r.FormValue("name")
 		in.AllowedModels = r.FormValue("allowed_models")
+		in.AllowedEndpoints = r.FormValue("allowed_endpoints")
 		in.AllowedIPs = r.FormValue("allowed_ips")
 		in.RateLimitRPM, _ = strconv.Atoi(r.FormValue("rate_limit_rpm"))
 		in.MaxTokensLimit, _ = strconv.Atoi(r.FormValue("max_tokens_limit"))
 		in.DailyTokenQuota, _ = strconv.Atoi(r.FormValue("daily_token_quota"))
+		in.MaxConcurrent, _ = strconv.Atoi(r.FormValue("max_concurrent_requests"))
 
 		rawExp := strings.TrimSpace(r.FormValue("expires_at"))
 		if rawExp != "" {
@@ -552,8 +561,8 @@ func (h *Handler) ExportKeys(w http.ResponseWriter, r *http.Request) {
 
 	// Write CSV Header
 	_ = writer.Write([]string{
-		"ID", "Name", "User", "Key", "Model_Scope", "Allowed_IPs",
-		"Rate_Limit_RPM", "Max_Tokens_Limit", "Daily_Token_Quota",
+		"ID", "Name", "User", "Key", "Model_Scope", "Endpoint_Scope", "Allowed_IPs",
+		"Rate_Limit_RPM", "Max_Tokens_Limit", "Daily_Token_Quota", "Max_Concurrent_Requests",
 		"Tokens_Used", "Status", "Expires_At_WIB", "Created_At_WIB", "Last_Used_At_WIB", "Last_Used_IP",
 	})
 
@@ -583,10 +592,12 @@ func (h *Handler) ExportKeys(w http.ResponseWriter, r *http.Request) {
 			k.UserName,
 			k.Key,
 			k.AllowedModels,
+			k.AllowedEndpoints,
 			k.AllowedIPs,
 			strconv.Itoa(k.RateLimitRPM),
 			strconv.Itoa(k.MaxTokensLimit),
 			strconv.Itoa(k.DailyTokenQuota),
+			strconv.Itoa(k.MaxConcurrent),
 			strconv.FormatInt(k.TokenUsage, 10),
 			status,
 			expiresAtWIB,
@@ -639,14 +650,16 @@ func (h *Handler) CloneKey(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newKey, err := h.keys.CreateKey(ctx, usecase.CreateKeyInput{
-		UserID:          sourceKey.UserID,
-		Name:            cloneName,
-		AllowedModels:   sourceKey.AllowedModels,
-		AllowedIPs:     sourceKey.AllowedIPs,
-		RateLimitRPM:    sourceKey.RateLimitRPM,
-		MaxTokensLimit:  sourceKey.MaxTokensLimit,
-		DailyTokenQuota: sourceKey.DailyTokenQuota,
-		ExpiresAt:       sourceKey.ExpiresAt,
+		UserID:           sourceKey.UserID,
+		Name:             cloneName,
+		AllowedModels:    sourceKey.AllowedModels,
+		AllowedEndpoints: sourceKey.AllowedEndpoints,
+		AllowedIPs:       sourceKey.AllowedIPs,
+		RateLimitRPM:     sourceKey.RateLimitRPM,
+		MaxTokensLimit:   sourceKey.MaxTokensLimit,
+		DailyTokenQuota:  sourceKey.DailyTokenQuota,
+		MaxConcurrent:    sourceKey.MaxConcurrent,
+		ExpiresAt:        sourceKey.ExpiresAt,
 	})
 	if err != nil {
 		if isJSON {

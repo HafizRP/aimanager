@@ -154,6 +154,9 @@
                   {{ if and .AllowedIPs (ne .AllowedIPs "") }}
                     <span class="badge-modern badge-cyan font-monospace" style="font-size: 0.68rem;" title="Allowed IPs: {{ .AllowedIPs }}"><i class="bi bi-shield-check"></i> IP Bound</span>
                   {{ end }}
+                  {{ if and .AllowedEndpoints (ne .AllowedEndpoints "") (ne .AllowedEndpoints "[]") }}
+                    <span class="badge-modern badge-amber font-monospace" style="font-size: 0.68rem;" title="Endpoint scope: {{ .AllowedEndpoints }}"><i class="bi bi-diagram-2"></i> {{ .AllowedEndpoints }}</span>
+                  {{ end }}
                 </div>
               </td>
               <td>
@@ -202,7 +205,7 @@
                 {{ if .LastUsedAt }}
                   <div>{{ formatDate .LastUsedAt }}</div>
                   {{ if .LastUsedIP }}
-                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}</div>
+                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}{{ if .LastUsedCountry }} · {{ .LastUsedCountry }}{{ if .LastUsedCity }} · {{ .LastUsedCity }}{{ end }}{{ if .LastUsedRegion }} ({{ .LastUsedRegion }}){{ end }}{{ end }}</div>
                   {{ end }}
                 {{ else }}
                   <span class="text-secondary opacity-60">Never</span>
@@ -221,18 +224,20 @@
                           data-id="{{ .ID }}"
                           data-name="{{ .Name }}"
                           data-models="{{ .AllowedModels }}"
+                          data-endpoints="{{ .AllowedEndpoints }}"
                           data-ips="{{ .AllowedIPs }}"
                           data-rpm="{{ .RateLimitRPM }}"
                           data-max="{{ .MaxTokensLimit }}"
                           data-daily="{{ .DailyTokenQuota }}"
+                          data-concurrent="{{ .MaxConcurrent }}"
                           data-expires="{{ if .ExpiresAt }}{{ .ExpiresAt.Format "2006-01-02T15:04" }}{{ end }}"
                           data-bs-toggle="modal" data-bs-target="#editKeyModal" title="Edit API Key Configuration">
                     <i class="bi bi-pencil-square"></i>
                   </button>
                   <!-- Clone / Duplicate Key -->
                   <button type="button" class="btn-modern-ghost py-1 px-2 text-primary btn-clone-key"
-                          data-id="{{ .ID }}" data-name="{{ .Name }}" data-models="{{ .AllowedModels }}" data-ips="{{ .AllowedIPs }}"
-                          data-rpm="{{ .RateLimitRPM }}" data-max="{{ .MaxTokensLimit }}" data-daily="{{ .DailyTokenQuota }}"
+                          data-id="{{ .ID }}" data-name="{{ .Name }}" data-models="{{ .AllowedModels }}" data-endpoints="{{ .AllowedEndpoints }}" data-ips="{{ .AllowedIPs }}"
+                          data-rpm="{{ .RateLimitRPM }}" data-max="{{ .MaxTokensLimit }}" data-daily="{{ .DailyTokenQuota }}" data-concurrent="{{ .MaxConcurrent }}"
                           data-bs-toggle="modal" data-bs-target="#cloneKeyModal" title="Clone / Duplicate Key">
                     <i class="bi bi-copy"></i>
                   </button>
@@ -325,6 +330,17 @@
             <input type="text" name="allowed_models" class="form-control form-control-modern font-monospace" placeholder="e.g. main, ag/gemini-3.8-flash-high (Leave blank for all)">
             <div class="text-dim small mt-1">Restrict this key to specific models. Leave blank to inherit user's whitelist.</div>
           </div>
+          <fieldset class="mb-3">
+            <legend class="form-label small text-muted mb-2">Endpoint Scope (Optional)</legend>
+            <input type="hidden" name="allowed_endpoints" id="createKeyEndpoints" value="">
+            <div class="d-flex flex-wrap gap-2">
+              <div class="form-check"><input class="form-check-input create-endpoint-scope" type="checkbox" value="chat" id="createEpChat" checked><label class="form-check-label small" for="createEpChat">Chat</label></div>
+              <div class="form-check"><input class="form-check-input create-endpoint-scope" type="checkbox" value="models" id="createEpModels" checked><label class="form-check-label small" for="createEpModels">Models</label></div>
+              <div class="form-check"><input class="form-check-input create-endpoint-scope" type="checkbox" value="messages" id="createEpMessages" checked><label class="form-check-label small" for="createEpMessages">Messages</label></div>
+              <div class="form-check"><input class="form-check-input create-endpoint-scope" type="checkbox" value="embeddings" id="createEpEmbeddings" checked><label class="form-check-label small" for="createEpEmbeddings">Embeddings</label></div>
+            </div>
+            <div class="text-dim small mt-1">Uncheck to block that API surface for this key. All checked = all endpoints.</div>
+          </fieldset>
           <div class="mb-3">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <label class="form-label small text-muted mb-0">Allowed IPs / CIDRs (Optional)</label>
@@ -350,6 +366,11 @@
             <label class="form-label small text-muted">Daily Budget WIB (Optional)</label>
             <input type="number" name="daily_token_quota" class="form-control form-control-modern font-monospace" placeholder="0 = Unlimited" value="0" min="0">
             <div class="text-dim small mt-1">Resets at midnight WIB. Requests are rejected with HTTP 429 once exhausted.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small text-muted">Max Concurrent Requests (Optional)</label>
+            <input type="number" name="max_concurrent_requests" class="form-control form-control-modern font-monospace" placeholder="0 = Unlimited" value="0" min="0">
+            <div class="text-dim small mt-1">In-flight requests allowed simultaneously for this key. Excess requests are rejected with HTTP 429.</div>
           </div>
           <div class="mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
@@ -406,6 +427,17 @@
             <input type="text" id="editKeyModels" name="allowed_models" class="form-control form-control-modern font-monospace" placeholder="e.g. main, ag/gemini-3.8-flash-high (Leave blank for all)">
             <div class="text-dim small mt-1">Restrict this key to specific models. Leave blank to inherit user's whitelist.</div>
           </div>
+          <fieldset class="mb-3">
+            <legend class="form-label small text-muted mb-2">Endpoint Scope (Optional)</legend>
+            <input type="hidden" name="allowed_endpoints" id="editKeyEndpoints" value="">
+            <div class="d-flex flex-wrap gap-2">
+              <div class="form-check"><input class="form-check-input edit-endpoint-scope" type="checkbox" value="chat" id="editEpChat"><label class="form-check-label small" for="editEpChat">Chat</label></div>
+              <div class="form-check"><input class="form-check-input edit-endpoint-scope" type="checkbox" value="models" id="editEpModels"><label class="form-check-label small" for="editEpModels">Models</label></div>
+              <div class="form-check"><input class="form-check-input edit-endpoint-scope" type="checkbox" value="messages" id="editEpMessages"><label class="form-check-label small" for="editEpMessages">Messages</label></div>
+              <div class="form-check"><input class="form-check-input edit-endpoint-scope" type="checkbox" value="embeddings" id="editEpEmbeddings"><label class="form-check-label small" for="editEpEmbeddings">Embeddings</label></div>
+            </div>
+            <div class="text-dim small mt-1">Uncheck to block that API surface for this key. All checked = all endpoints.</div>
+          </fieldset>
           <div class="mb-3">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <label class="form-label small text-muted mb-0">Allowed IPs / CIDRs (Optional)</label>
@@ -432,6 +464,11 @@
             <label class="form-label small text-muted">Daily Budget WIB (0 = Unlimited)</label>
             <input type="number" id="editKeyDaily" name="daily_token_quota" class="form-control form-control-modern font-monospace" min="0">
             <div class="text-dim small mt-1">Resets at midnight WIB.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small text-muted">Max Concurrent Requests (0 = Unlimited)</label>
+            <input type="number" id="editKeyConcurrent" name="max_concurrent_requests" class="form-control form-control-modern font-monospace" min="0">
+            <div class="text-dim small mt-1">In-flight requests allowed simultaneously for this key.</div>
           </div>
           <div class="mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
@@ -620,6 +657,7 @@
             <div class="text-light small fw-bold mb-2"><i class="bi bi-info-circle text-info me-1"></i> Inherited Configuration:</div>
             <div class="d-flex flex-column gap-1 text-dim small" style="font-size: 0.78rem;">
               <div><span class="text-muted">Model Scope:</span> <span id="cloneInfoModels" class="font-monospace text-light">All Models</span></div>
+              <div><span class="text-muted">Endpoint Scope:</span> <span id="cloneInfoEndpoints" class="font-monospace text-light">All Endpoints</span></div>
               <div><span class="text-muted">Allowed IPs:</span> <span id="cloneInfoIPs" class="font-monospace text-light">Any IP</span></div>
               <div><span class="text-muted">Rate Limit RPM:</span> <span id="cloneInfoRPM" class="font-monospace text-light">Unlimited</span></div>
               <div><span class="text-muted">Lifetime Budget:</span> <span id="cloneInfoMax" class="font-monospace text-light">Unlimited</span></div>
@@ -868,6 +906,7 @@ document.querySelectorAll('.btn-clone-key').forEach(btn => {
     const id = this.dataset.id;
     const name = this.dataset.name || 'API Key';
     const models = this.dataset.models || '';
+    const endpoints = this.dataset.endpoints || '';
     const ips = this.dataset.ips || '';
     const rpm = this.dataset.rpm || '0';
     const max = this.dataset.max || '0';
@@ -879,6 +918,7 @@ document.querySelectorAll('.btn-clone-key').forEach(btn => {
     if (nameInput) nameInput.value = name + ' (Copy)';
 
     document.getElementById('cloneInfoModels').textContent = (models && models !== '[]') ? models : 'All Models';
+    document.getElementById('cloneInfoEndpoints').textContent = (endpoints && endpoints !== '[]') ? endpoints : 'All Endpoints';
     document.getElementById('cloneInfoIPs').textContent = ips || 'Any IP';
     document.getElementById('cloneInfoRPM').textContent = (rpm > 0) ? rpm + ' RPM' : 'Unlimited';
     document.getElementById('cloneInfoMax').textContent = (max > 0) ? max + ' tokens' : 'Unlimited';
@@ -934,13 +974,43 @@ document.querySelectorAll(".btn-edit-key").forEach(btn => {
     document.getElementById("editKeyForm").action = "/keys/" + keyId + "/edit";
     document.getElementById("editKeyName").value = this.getAttribute("data-name") || "";
     document.getElementById("editKeyModels").value = this.getAttribute("data-models") || "";
+    setEndpointScopeCheckboxes(".edit-endpoint-scope", "editKeyEndpoints", this.getAttribute("data-endpoints") || "");
     document.getElementById("editKeyIPs").value = this.getAttribute("data-ips") || "";
     document.getElementById("editKeyRPM").value = this.getAttribute("data-rpm") || 0;
     document.getElementById("editKeyMax").value = this.getAttribute("data-max") || 0;
     document.getElementById("editKeyDaily").value = this.getAttribute("data-daily") || 0;
+    document.getElementById("editKeyConcurrent").value = this.getAttribute("data-concurrent") || 0;
     document.getElementById("editKeyExpires").value = this.getAttribute("data-expires") || "";
   });
 });
+
+function syncEndpointScopeHidden(selector, hiddenId) {
+  const hidden = document.getElementById(hiddenId);
+  const boxes = document.querySelectorAll(selector);
+  if (!hidden || !boxes.length) return;
+  const checked = Array.from(boxes).filter(b => b.checked).map(b => b.value);
+  hidden.value = (checked.length === boxes.length) ? "" : checked.join(",");
+}
+// raw is "" (all), JSON array string, or CSV. Empty/all => check everything.
+function setEndpointScopeCheckboxes(selector, hiddenId, raw) {
+  let tokens = [];
+  const text = (raw || "").trim();
+  if (text && text !== "[]" && text !== "*") {
+    if (text.startsWith("[")) { try { tokens = JSON.parse(text); } catch (e) { tokens = []; } }
+    else tokens = text.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  }
+  document.querySelectorAll(selector).forEach(box => {
+    box.checked = (!tokens.length || tokens.includes(box.value));
+  });
+  syncEndpointScopeHidden(selector, hiddenId);
+}
+document.querySelectorAll(".create-endpoint-scope").forEach(box => {
+  box.addEventListener("change", () => syncEndpointScopeHidden(".create-endpoint-scope", "createKeyEndpoints"));
+});
+document.querySelectorAll(".edit-endpoint-scope").forEach(box => {
+  box.addEventListener("change", () => syncEndpointScopeHidden(".edit-endpoint-scope", "editKeyEndpoints"));
+});
+syncEndpointScopeHidden(".create-endpoint-scope", "createKeyEndpoints");
 
 async function saveBudget() {
   const msg = document.getElementById("budgetMsg");
@@ -950,6 +1020,7 @@ async function saveBudget() {
       body: JSON.stringify({
         max_tokens_limit: parseInt(document.getElementById("budgetMax").value, 10) || 0,
         daily_token_quota: parseInt(document.getElementById("budgetDaily").value, 10) || 0,
+        max_concurrent_requests: parseInt((document.getElementById("budgetConcurrent") || {}).value, 10) || 0,
         allowed_ips: document.getElementById("budgetIPs").value.trim()
       })
     });
@@ -1028,7 +1099,7 @@ function renderKeyStats(data) {
     }
   }
   document.getElementById("keyStatsRPM").textContent = k.rate_limit_rpm > 0 ? `${k.rate_limit_rpm}/m` : "Unlimited";
-  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}` : "No recent IP";
+  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}${k.last_used_country ? ' · ' + k.last_used_country + (k.last_used_city ? ' · ' + k.last_used_city : '') + (k.last_used_region ? ' (' + k.last_used_region + ')' : '') : ''}` : "No recent IP";
 
   // 2. KPI Cards
   document.getElementById("keyStatsTotalReqs").textContent = fmtNum(s.total_requests);

@@ -157,20 +157,25 @@ func (f *fakeStore) DeleteAPIKey(ctx context.Context, id string) error {
 	delete(f.keys, id)
 	return nil
 }
-func (f *fakeStore) UpdateKeyLastUsed(ctx context.Context, id string, ip string) error    { return nil }
+func (f *fakeStore) UpdateKeyLastUsed(ctx context.Context, id string, ip string) error { return nil }
+func (f *fakeStore) UpdateKeyRecordGeo(ctx context.Context, id string, geo entity.APIKeyRecordGeo) error {
+	return nil
+}
 func (f *fakeStore) UpdateKeyTokenUsage(ctx context.Context, id string, tokens int) error { return nil }
 func (f *fakeStore) GetAPIKeyTokenUsage(ctx context.Context, id string) (int64, error)    { return 0, nil }
-func (f *fakeStore) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota int) error {
+func (f *fakeStore) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int) error {
 	if k, ok := f.keys[id]; ok {
 		k.MaxTokensLimit = maxTokensLimit
 		k.DailyTokenQuota = dailyQuota
+		k.MaxConcurrent = maxConcurrent
 	}
 	return nil
 }
-func (f *fakeStore) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota int, allowedIPs string) error {
+func (f *fakeStore) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int, allowedIPs string) error {
 	if k, ok := f.keys[id]; ok {
 		k.MaxTokensLimit = maxTokensLimit
 		k.DailyTokenQuota = dailyQuota
+		k.MaxConcurrent = maxConcurrent
 		k.AllowedIPs = allowedIPs
 	}
 	return nil
@@ -657,6 +662,69 @@ func TestKeyService_UpdateKey(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for non-existent key")
 	}
+}
+
+func TestKeyService_EndpointScopeValidation(t *testing.T) {
+	store := newFakeStore()
+	store.users["u1"] = &entity.User{ID: "u1", Username: "hafiz", Name: "Hafiz"}
+	svc := NewKeyService(store, nil)
+
+	// CSV input canonicalizes to JSON array, tokens lowercased + deduped.
+	k, err := svc.CreateKey(context.Background(), CreateKeyInput{
+		UserID: "u1", Name: "Scoped", AllowedEndpoints: "Chat, models, CHAT",
+	})
+	if err != nil {
+		t.Fatalf("CreateKey scoped failed: %v", err)
+	}
+	if k.AllowedEndpoints != `["chat","models"]` {
+		t.Errorf("expected canonical endpoint scope, got %s", k.AllowedEndpoints)
+	}
+
+	// Full path token also accepted.
+	k2, err := svc.CreateKey(context.Background(), CreateKeyInput{
+		UserID: "u1", Name: "PathScoped", AllowedEndpoints: "/v1/embeddings",
+	})
+	if err != nil {
+		t.Fatalf("CreateKey path-scope failed: %v", err)
+	}
+	if k2.AllowedEndpoints != `["embeddings"]` {
+		t.Errorf("expected embeddings scope, got %s", k2.AllowedEndpoints)
+	}
+
+	// Invalid token rejected on create and update.
+	if _, err := svc.CreateKey(context.Background(), CreateKeyInput{UserID: "u1", AllowedEndpoints: "bogus"}); err == nil {
+		t.Fatal("expected create with invalid endpoint token to fail")
+	}
+	if _, err := svc.UpdateKey(context.Background(), UpdateKeyInput{ID: createdID(t, svc, store), AllowedEndpoints: "chat,bogus"}); err == nil {
+		t.Fatal("expected update with invalid endpoint token to fail")
+	}
+
+	// Empty scope = unrestricted.
+	k3, err := svc.CreateKey(context.Background(), CreateKeyInput{UserID: "u1", Name: "All"})
+	if err != nil {
+		t.Fatalf("CreateKey unrestricted failed: %v", err)
+	}
+	if k3.AllowedEndpoints != "" {
+		t.Errorf("expected empty (unrestricted) scope, got %s", k3.AllowedEndpoints)
+	}
+
+	// Update can clear scope.
+	updated, err := svc.UpdateKey(context.Background(), UpdateKeyInput{ID: k.ID, Name: "Scoped", AllowedEndpoints: ""})
+	if err != nil {
+		t.Fatalf("UpdateKey clear scope failed: %v", err)
+	}
+	if updated.AllowedEndpoints != "" {
+		t.Errorf("expected cleared scope, got %s", updated.AllowedEndpoints)
+	}
+}
+
+func createdID(t *testing.T, svc *KeyService, store *fakeStore) string {
+	t.Helper()
+	keys, err := store.GetAllAPIKeys(context.Background())
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("no keys in store: %v", err)
+	}
+	return keys[0].ID
 }
 
 func TestKeyService_ResetKeyUsage(t *testing.T) {

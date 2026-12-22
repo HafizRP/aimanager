@@ -125,6 +125,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 		StatusCode       int    `json:"status_code"`
 		DurationMs       int64  `json:"duration_ms"`
 		ClientIP         string `json:"client_ip"`
+		UserAgent        string `json:"user_agent"`
 		ErrorMessage     string `json:"error_message"`
 		RequestID        string `json:"request_id"`
 		CreatedAt        string `json:"created_at"`
@@ -146,6 +147,7 @@ func (h *Handler) APILogs(w http.ResponseWriter, r *http.Request) {
 			StatusCode:       l.StatusCode,
 			DurationMs:       l.DurationMs,
 			ClientIP:         l.ClientIP,
+			UserAgent:        l.UserAgent,
 			ErrorMessage:     l.ErrorMessage,
 			RequestID:        l.RequestID,
 			CreatedAt:        l.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
@@ -219,7 +221,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 	_ = writer.Write([]string{
 		"ID", "Timestamp_WIB", "User", "API_Key", "Model", "Method", "Path",
 		"Stream", "Prompt_Tokens", "Completion_Tokens", "Total_Tokens",
-		"Status_Code", "Duration_MS", "Client_IP", "Error_Message", "Request_ID",
+		"Status_Code", "Duration_MS", "Client_IP", "User_Agent", "Error_Message", "Request_ID",
 	})
 
 	for _, l := range logs {
@@ -239,6 +241,7 @@ func (h *Handler) ExportLogs(w http.ResponseWriter, r *http.Request) {
 			strconv.Itoa(l.StatusCode),
 			strconv.FormatInt(l.DurationMs, 10),
 			l.ClientIP,
+			l.UserAgent,
 			l.ErrorMessage,
 			l.RequestID,
 		})

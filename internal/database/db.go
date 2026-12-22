@@ -86,6 +86,7 @@ func migrate(db *sql.DB) error {
 		status_code INTEGER NOT NULL,
 		duration_ms INTEGER NOT NULL,
 		client_ip TEXT,
+		user_agent TEXT DEFAULT '',
 		error_message TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -159,18 +160,24 @@ func migrate(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE users ADD COLUMN rate_limit_rpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE users ADD COLUMN rate_limit_tpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_models TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_endpoints TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_ips TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN rate_limit_rpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN expires_at DATETIME;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN last_used_ip TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN last_used_country TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN last_used_city TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN last_used_region TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN max_tokens_limit INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN tokens_used INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE users ADD COLUMN daily_token_quota INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN daily_token_quota INTEGER DEFAULT 0;`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN max_concurrent_requests INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN request_body TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN response_text TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN request_id TEXT DEFAULT '';`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_request_logs_request_id ON request_logs(request_id);`)
+	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN user_agent TEXT DEFAULT '';`)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS security_events (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		kind TEXT NOT NULL,

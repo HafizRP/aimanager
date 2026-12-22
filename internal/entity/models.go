@@ -17,21 +17,21 @@ import (
 // TokenQuota of 0 means unlimited. AllowedModels is a JSON array string
 // (or comma separated) of model IDs, "*" grants access to all models.
 type User struct {
-	ID            string     `json:"id"`
-	Username      string     `json:"username"`
-	Name          string     `json:"name"`
-	PasswordHash  string     `json:"-"`
-	Role          string     `json:"role"`        // "admin" or "user"
-	TokenQuota    int64      `json:"token_quota"` // 0 = unlimited
-	TokensUsed    int64      `json:"tokens_used"`
-	DailyTokenQuota int64    `json:"daily_token_quota"` // WIB-day budget; 0 = unlimited
-	AllowedModels string     `json:"allowed_models"` // JSON array string e.g. ["*"] or ["ag/gemini-3.8-flash-low"]
-	RateLimitRPM  int        `json:"rate_limit_rpm"`
-	RateLimitTPM  int64      `json:"rate_limit_tpm"`
-	IsActive      bool       `json:"is_active"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
+	ID              string     `json:"id"`
+	Username        string     `json:"username"`
+	Name            string     `json:"name"`
+	PasswordHash    string     `json:"-"`
+	Role            string     `json:"role"`        // "admin" or "user"
+	TokenQuota      int64      `json:"token_quota"` // 0 = unlimited
+	TokensUsed      int64      `json:"tokens_used"`
+	DailyTokenQuota int64      `json:"daily_token_quota"` // WIB-day budget; 0 = unlimited
+	AllowedModels   string     `json:"allowed_models"`    // JSON array string e.g. ["*"] or ["ag/gemini-3.8-flash-low"]
+	RateLimitRPM    int        `json:"rate_limit_rpm"`
+	RateLimitTPM    int64      `json:"rate_limit_tpm"`
+	IsActive        bool       `json:"is_active"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	LastLoginAt     *time.Time `json:"last_login_at,omitempty"`
 
 	// Virtual fields for UI
 	KeyCount int `json:"key_count,omitempty"`
@@ -64,24 +64,36 @@ func (u *User) HasModelAccess(model string) bool {
 	return IsModelAllowed(model, u.GetAllowedModels())
 }
 
+// APIKeyRecordGeo captures Cloudflare geo headers for a request.
+type APIKeyRecordGeo struct {
+	Country string
+	City    string
+	Region  string
+}
+
 // APIKey is a credential used to call the gateway proxy endpoints.
 // It belongs to a single user and may be scoped to a subset of models
 // and expire after ExpiresAt.
 type APIKey struct {
-	ID             string     `json:"id"`
-	UserID         string     `json:"user_id"`
-	Key            string     `json:"key"`
-	Name           string     `json:"name"`
-	AllowedModels  string     `json:"allowed_models"` // Optional model scope
-	AllowedIPs     string     `json:"allowed_ips"`    // Optional IP/CIDR whitelist (comma/newline-separated)
-	RateLimitRPM   int        `json:"rate_limit_rpm"`
-	MaxTokensLimit int        `json:"max_tokens_limit"` // Lifetime token budget; 0 = unlimited
-	DailyTokenQuota int       `json:"daily_token_quota"`  // WIB-day budget; 0 = unlimited
-	IsActive       bool       `json:"is_active"`
-	CreatedAt      time.Time  `json:"created_at"`
-	LastUsedAt     *time.Time `json:"last_used_at,omitempty"`
-	LastUsedIP     string     `json:"last_used_ip,omitempty"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	ID               string     `json:"id"`
+	UserID           string     `json:"user_id"`
+	Key              string     `json:"key"`
+	Name             string     `json:"name"`
+	AllowedModels    string     `json:"allowed_models"`    // Optional model scope
+	AllowedEndpoints string     `json:"allowed_endpoints"` // Optional endpoint scope: JSON array of chat|models|messages|embeddings; empty = all
+	AllowedIPs       string     `json:"allowed_ips"`       // Optional IP/CIDR whitelist (comma/newline-separated)
+	RateLimitRPM     int        `json:"rate_limit_rpm"`
+	MaxTokensLimit   int        `json:"max_tokens_limit"`        // Lifetime token budget; 0 = unlimited
+	DailyTokenQuota  int        `json:"daily_token_quota"`       // WIB-day budget; 0 = unlimited
+	MaxConcurrent    int        `json:"max_concurrent_requests"` // In-flight request cap; 0 = unlimited
+	IsActive         bool       `json:"is_active"`
+	CreatedAt        time.Time  `json:"created_at"`
+	LastUsedAt       *time.Time `json:"last_used_at,omitempty"`
+	LastUsedIP       string     `json:"last_used_ip,omitempty"`
+	LastUsedCountry  string     `json:"last_used_country,omitempty"`
+	LastUsedCity     string     `json:"last_used_city,omitempty"`
+	LastUsedRegion   string     `json:"last_used_region,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
 
 	// Virtual fields for UI
 	UserName   string `json:"user_name,omitempty"`
@@ -161,6 +173,64 @@ func (k *APIKey) HasModelAccess(model string) bool {
 	return IsModelAllowed(model, allowed)
 }
 
+// Endpoint scope tokens used by AllowedEndpoints.
+const (
+	EndpointChat       = "chat"
+	EndpointModels     = "models"
+	EndpointMessages   = "messages"
+	EndpointEmbeddings = "embeddings"
+)
+
+// GetAllowedEndpoints returns the parsed endpoint scope; nil/empty means unrestricted.
+func (k *APIKey) GetAllowedEndpoints() []string {
+	if k == nil || strings.TrimSpace(k.AllowedEndpoints) == "" {
+		return nil
+	}
+	return ParseAllowedModels(k.AllowedEndpoints)
+}
+
+// HasEndpointAccess reports whether this key may call the given endpoint scope.
+// endpoint is one of EndpointChat/EndpointModels/EndpointMessages/EndpointEmbeddings
+// (or a raw request path, normalized via NormalizeEndpointScope).
+func (k *APIKey) HasEndpointAccess(endpoint string) bool {
+	if k == nil {
+		return true
+	}
+	allowed := k.GetAllowedEndpoints()
+	if len(allowed) == 0 {
+		return true
+	}
+	return IsModelAllowed(NormalizeEndpointScope(endpoint), allowed)
+}
+
+// NormalizeEndpointScope maps a request path to its endpoint scope token.
+// Unknown paths return "" (unrestricted callers of HasEndpointAccess treat
+// empty scope input as allowed only when the key is unrestricted).
+func NormalizeEndpointScope(path string) string {
+	p := strings.TrimPrefix(strings.TrimSpace(path), "/api")
+	switch {
+	case strings.Contains(p, "/chat/completions"), strings.Contains(p, "/completions"), strings.Contains(p, "/responses"):
+		return EndpointChat
+	case strings.Contains(p, "/messages"):
+		return EndpointMessages
+	case strings.Contains(p, "/embeddings"):
+		return EndpointEmbeddings
+	case strings.Contains(p, "/models"):
+		return EndpointModels
+	default:
+		return strings.TrimSpace(path)
+	}
+}
+
+// IsEndpointScopeToken reports whether s is a recognized endpoint scope token.
+func IsEndpointScopeToken(s string) bool {
+	switch strings.TrimSpace(s) {
+	case EndpointChat, EndpointModels, EndpointMessages, EndpointEmbeddings, "*":
+		return true
+	}
+	return false
+}
+
 // RequestLog records a single proxied LLM request for usage tracking.
 type RequestLog struct {
 	ID               int64     `json:"id"`
@@ -176,6 +246,7 @@ type RequestLog struct {
 	StatusCode       int       `json:"status_code"`
 	DurationMs       int64     `json:"duration_ms"`
 	ClientIP         string    `json:"client_ip"`
+	UserAgent        string    `json:"user_agent,omitempty"`
 	ErrorMessage     string    `json:"error_message,omitempty"`
 	RequestID        string    `json:"request_id,omitempty"`
 	RequestBody      string    `json:"request_body,omitempty"`
@@ -426,8 +497,8 @@ type Skill struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
-	Tags        string    `json:"tags"`        // comma-separated
-	Content     string    `json:"content"`     // raw SKILL.md text
+	Tags        string    `json:"tags"`    // comma-separated
+	Content     string    `json:"content"` // raw SKILL.md text
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
