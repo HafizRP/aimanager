@@ -163,17 +163,19 @@ func (f *fakeStore) UpdateKeyRecordGeo(ctx context.Context, id string, geo entit
 }
 func (f *fakeStore) UpdateKeyTokenUsage(ctx context.Context, id string, tokens int) error { return nil }
 func (f *fakeStore) GetAPIKeyTokenUsage(ctx context.Context, id string) (int64, error)    { return 0, nil }
-func (f *fakeStore) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota int) error {
+func (f *fakeStore) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int) error {
 	if k, ok := f.keys[id]; ok {
 		k.MaxTokensLimit = maxTokensLimit
 		k.DailyTokenQuota = dailyQuota
+		k.MaxConcurrent = maxConcurrent
 	}
 	return nil
 }
-func (f *fakeStore) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota int, allowedIPs string) error {
+func (f *fakeStore) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int, allowedIPs string) error {
 	if k, ok := f.keys[id]; ok {
 		k.MaxTokensLimit = maxTokensLimit
 		k.DailyTokenQuota = dailyQuota
+		k.MaxConcurrent = maxConcurrent
 		k.AllowedIPs = allowedIPs
 	}
 	return nil

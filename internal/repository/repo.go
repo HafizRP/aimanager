@@ -42,8 +42,8 @@ type KeyRepository interface {
 	UpdateKeyRecordGeo(ctx context.Context, id string, geo entity.APIKeyRecordGeo) error
 	UpdateKeyTokenUsage(ctx context.Context, id string, tokens int) error
 	GetAPIKeyTokenUsage(ctx context.Context, id string) (int64, error)
-	UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota int) error
-	UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota int, allowedIPs string) error
+	UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int) error
+	UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int, allowedIPs string) error
 	ResetKeyUsage(ctx context.Context, id string) error
 	RotateAPIKey(ctx context.Context, id, newKey string) error
 	GetTodayTokenUsageByKey(ctx context.Context, keyID string) (int64, error)
@@ -424,7 +424,7 @@ func (r *SQLiteRepo) DeductTokens(ctx context.Context, userID string, tokens int
 
 // GetAPIKeyByID looks up an API key by its unique ID.
 func (r *SQLiteRepo) GetAPIKeyByID(ctx context.Context, id string) (*entity.APIKey, error) {
-	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
+	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), COALESCE(k.max_concurrent_requests, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
 	          FROM api_keys k 
 	          JOIN users u ON k.user_id = u.id 
 	          WHERE k.id = ?`
@@ -433,7 +433,7 @@ func (r *SQLiteRepo) GetAPIKeyByID(ctx context.Context, id string) (*entity.APIK
 	var createdAt string
 	var lastUsed sql.NullString
 	var expiresAt sql.NullString
-	if err := row.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName); err != nil {
+	if err := row.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.MaxConcurrent, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName); err != nil {
 		return nil, err
 	}
 	k.CreatedAt = parseTimeFlexible(createdAt)
@@ -454,7 +454,7 @@ func (r *SQLiteRepo) GetAPIKeyByID(ctx context.Context, id string) (*entity.APIK
 
 // GetAPIKeyByKey looks up an API key by its raw key string.
 func (r *SQLiteRepo) GetAPIKeyByKey(ctx context.Context, key string) (*entity.APIKey, error) {
-	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
+	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), COALESCE(k.max_concurrent_requests, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
 	          FROM api_keys k 
 	          JOIN users u ON k.user_id = u.id 
 	          WHERE k.key = ?`
@@ -463,7 +463,7 @@ func (r *SQLiteRepo) GetAPIKeyByKey(ctx context.Context, key string) (*entity.AP
 	var lastUsed sql.NullString
 	var expiresAt sql.NullString
 	err := r.db.QueryRowContext(ctx, query, key).Scan(
-		&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName,
+		&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.MaxConcurrent, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName,
 	)
 	if err != nil {
 		return nil, err
@@ -486,7 +486,7 @@ func (r *SQLiteRepo) GetAPIKeyByKey(ctx context.Context, key string) (*entity.AP
 
 // GetAPIKeysByUserID returns all API keys belonging to a user.
 func (r *SQLiteRepo) GetAPIKeysByUserID(ctx context.Context, userID string) ([]entity.APIKey, error) {
-	query := `SELECT id, user_id, key, name, COALESCE(allowed_models, ''), COALESCE(allowed_ips, ''), COALESCE(rate_limit_rpm, 0), COALESCE(max_tokens_limit, 0), COALESCE(daily_token_quota, 0), is_active, created_at, last_used_at, expires_at, COALESCE(tokens_used, 0), COALESCE(last_used_ip, ''), COALESCE(last_used_country, ''), COALESCE(last_used_city, ''), COALESCE(last_used_region, '') 
+	query := `SELECT id, user_id, key, name, COALESCE(allowed_models, ''), COALESCE(allowed_ips, ''), COALESCE(rate_limit_rpm, 0), COALESCE(max_tokens_limit, 0), COALESCE(daily_token_quota, 0), COALESCE(max_concurrent_requests, 0), is_active, created_at, last_used_at, expires_at, COALESCE(tokens_used, 0), COALESCE(last_used_ip, ''), COALESCE(last_used_country, ''), COALESCE(last_used_city, ''), COALESCE(last_used_region, '') 
 	          FROM api_keys WHERE user_id = ? ORDER BY created_at DESC`
 	rows, err := r.db.QueryContext(ctx, query, userID)
 	if err != nil {
@@ -500,7 +500,7 @@ func (r *SQLiteRepo) GetAPIKeysByUserID(ctx context.Context, userID string) ([]e
 		var createdAt string
 		var lastUsed sql.NullString
 		var expiresAt sql.NullString
-		if err := rows.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion); err != nil {
+		if err := rows.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.MaxConcurrent, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion); err != nil {
 			return nil, err
 		}
 		k.CreatedAt = parseTimeFlexible(createdAt)
@@ -523,7 +523,7 @@ func (r *SQLiteRepo) GetAPIKeysByUserID(ctx context.Context, userID string) ([]e
 
 // GetAllAPIKeys returns every API key across all users.
 func (r *SQLiteRepo) GetAllAPIKeys(ctx context.Context) ([]entity.APIKey, error) {
-	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
+	query := `SELECT k.id, k.user_id, k.key, k.name, COALESCE(k.allowed_models, ''), COALESCE(k.allowed_ips, ''), COALESCE(k.rate_limit_rpm, 0), COALESCE(k.max_tokens_limit, 0), COALESCE(k.daily_token_quota, 0), COALESCE(k.max_concurrent_requests, 0), k.is_active, k.created_at, k.last_used_at, k.expires_at, COALESCE(k.tokens_used, 0), COALESCE(k.last_used_ip, ''), COALESCE(k.last_used_country, ''), COALESCE(k.last_used_city, ''), COALESCE(k.last_used_region, ''), u.name 
 	          FROM api_keys k 
 	          JOIN users u ON k.user_id = u.id 
 	          ORDER BY k.created_at DESC`
@@ -539,7 +539,7 @@ func (r *SQLiteRepo) GetAllAPIKeys(ctx context.Context) ([]entity.APIKey, error)
 		var createdAt string
 		var lastUsed sql.NullString
 		var expiresAt sql.NullString
-		if err := rows.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName); err != nil {
+		if err := rows.Scan(&k.ID, &k.UserID, &k.Key, &k.Name, &k.AllowedModels, &k.AllowedIPs, &k.RateLimitRPM, &k.MaxTokensLimit, &k.DailyTokenQuota, &k.MaxConcurrent, &k.IsActive, &createdAt, &lastUsed, &expiresAt, &k.TokenUsage, &k.LastUsedIP, &k.LastUsedCountry, &k.LastUsedCity, &k.LastUsedRegion, &k.UserName); err != nil {
 			return nil, err
 		}
 		k.CreatedAt = parseTimeFlexible(createdAt)
@@ -563,17 +563,17 @@ func (r *SQLiteRepo) GetAllAPIKeys(ctx context.Context) ([]entity.APIKey, error)
 // UpdateAPIKey updates an existing API key's configurable fields.
 func (r *SQLiteRepo) UpdateAPIKey(ctx context.Context, k *entity.APIKey) error {
 	query := `UPDATE api_keys 
-	          SET name = ?, allowed_models = ?, allowed_ips = ?, rate_limit_rpm = ?, max_tokens_limit = ?, daily_token_quota = ?, expires_at = ?
+	          SET name = ?, allowed_models = ?, allowed_ips = ?, rate_limit_rpm = ?, max_tokens_limit = ?, daily_token_quota = ?, max_concurrent_requests = ?, expires_at = ?
 	          WHERE id = ?`
-	_, err := r.db.ExecContext(ctx, query, k.Name, k.AllowedModels, k.AllowedIPs, k.RateLimitRPM, k.MaxTokensLimit, k.DailyTokenQuota, formatNullableTime(k.ExpiresAt), k.ID)
+	_, err := r.db.ExecContext(ctx, query, k.Name, k.AllowedModels, k.AllowedIPs, k.RateLimitRPM, k.MaxTokensLimit, k.DailyTokenQuota, k.MaxConcurrent, formatNullableTime(k.ExpiresAt), k.ID)
 	return err
 }
 
 // CreateAPIKey inserts a new API key record.
 func (r *SQLiteRepo) CreateAPIKey(ctx context.Context, k *entity.APIKey) error {
-	query := `INSERT INTO api_keys (id, user_id, key, name, allowed_models, allowed_ips, rate_limit_rpm, max_tokens_limit, daily_token_quota, is_active, expires_at, created_at) 
-	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
-	_, err := r.db.ExecContext(ctx, query, k.ID, k.UserID, k.Key, k.Name, k.AllowedModels, k.AllowedIPs, k.RateLimitRPM, k.MaxTokensLimit, k.DailyTokenQuota, k.IsActive, formatNullableTime(k.ExpiresAt))
+	query := `INSERT INTO api_keys (id, user_id, key, name, allowed_models, allowed_ips, rate_limit_rpm, max_tokens_limit, daily_token_quota, max_concurrent_requests, is_active, expires_at, created_at) 
+	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+	_, err := r.db.ExecContext(ctx, query, k.ID, k.UserID, k.Key, k.Name, k.AllowedModels, k.AllowedIPs, k.RateLimitRPM, k.MaxTokensLimit, k.DailyTokenQuota, k.MaxConcurrent, k.IsActive, formatNullableTime(k.ExpiresAt))
 	return err
 }
 
@@ -634,14 +634,14 @@ func (r *SQLiteRepo) GetAPIKeyTokenUsage(ctx context.Context, id string) (int64,
 }
 
 // UpdateKeyBudgets sets a key's lifetime and daily token budgets.
-func (r *SQLiteRepo) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota int) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE api_keys SET max_tokens_limit = ?, daily_token_quota = ? WHERE id = ?`, maxTokensLimit, dailyQuota, id)
+func (r *SQLiteRepo) UpdateKeyBudgets(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE api_keys SET max_tokens_limit = ?, daily_token_quota = ?, max_concurrent_requests = ? WHERE id = ?`, maxTokensLimit, dailyQuota, maxConcurrent, id)
 	return err
 }
 
 // UpdateKeyRestrictions sets a key's lifetime and daily token budgets, and allowed IP/CIDR whitelist.
-func (r *SQLiteRepo) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota int, allowedIPs string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE api_keys SET max_tokens_limit = ?, daily_token_quota = ?, allowed_ips = ? WHERE id = ?`, maxTokensLimit, dailyQuota, allowedIPs, id)
+func (r *SQLiteRepo) UpdateKeyRestrictions(ctx context.Context, id string, maxTokensLimit, dailyQuota, maxConcurrent int, allowedIPs string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE api_keys SET max_tokens_limit = ?, daily_token_quota = ?, max_concurrent_requests = ?, allowed_ips = ? WHERE id = ?`, maxTokensLimit, dailyQuota, maxConcurrent, allowedIPs, id)
 	return err
 }
 
@@ -910,8 +910,8 @@ func (r *SQLiteRepo) GetKeyStats(ctx context.Context, keyID string) (*entity.Key
 // When log.CreatedAt is zero, the DB default (datetime('now')) is used.
 func (r *SQLiteRepo) CreateRequestLog(ctx context.Context, log *entity.RequestLog) error {
 	query := `INSERT INTO request_logs
-	          (user_id, api_key_id, path, method, model, is_stream, prompt_tokens, completion_tokens, total_tokens, status_code, duration_ms, client_ip, error_message, request_body, response_text, created_at)
-	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
+	          (user_id, api_key_id, path, method, model, is_stream, prompt_tokens, completion_tokens, total_tokens, status_code, duration_ms, client_ip, error_message, request_body, response_text, user_agent, created_at)
+	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
 	isStream := 0
 	if log.IsStream {
 		isStream = 1
@@ -923,7 +923,7 @@ func (r *SQLiteRepo) CreateRequestLog(ctx context.Context, log *entity.RequestLo
 	_, err := r.db.ExecContext(ctx, query,
 		log.UserID, log.APIKeyID, log.Path, log.Method, log.Model, isStream,
 		log.PromptTokens, log.CompletionTokens, log.TotalTokens, log.StatusCode,
-		log.DurationMs, log.ClientIP, log.ErrorMessage, truncateLogText(log.RequestBody, entity.MaxStoredRequestBody), truncateLogText(log.ResponseText, 4096), createdAt,
+		log.DurationMs, log.ClientIP, log.ErrorMessage, truncateLogText(log.RequestBody, entity.MaxStoredRequestBody), truncateLogText(log.ResponseText, 4096), truncateLogText(log.UserAgent, 512), createdAt,
 	)
 	return err
 }
@@ -944,7 +944,7 @@ func (r *SQLiteRepo) GetRequestLogByID(ctx context.Context, id int64) (*entity.R
 	var reqBody, respText sql.NullString
 	err := r.db.QueryRowContext(ctx, `SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream,
 	       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code,
-	       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.request_body, ''), COALESCE(l.response_text, ''), l.created_at,
+	       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.request_body, ''), COALESCE(l.response_text, ''), COALESCE(l.user_agent, ''), l.created_at,
 	       COALESCE(u.name, 'Unknown') as user_name,
 	       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -953,7 +953,7 @@ func (r *SQLiteRepo) GetRequestLogByID(ctx context.Context, id int64) (*entity.R
 		WHERE l.id = ?`, id).Scan(
 		&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 		&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-		&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &reqBody, &respText, &createdAt,
+		&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &reqBody, &respText, &l.UserAgent, &createdAt,
 		&l.UserName, &l.KeyName,
 	)
 	if err != nil {
@@ -1035,7 +1035,7 @@ func (r *SQLiteRepo) GetRequestLogs(ctx context.Context, limit, offset int, user
 	dataQuery := fmt.Sprintf(`
 		SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream, 
 		       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code, 
-		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), l.created_at,
+		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.user_agent, ''), l.created_at,
 		       COALESCE(u.name, 'Unknown') as user_name,
 		       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -1060,7 +1060,7 @@ func (r *SQLiteRepo) GetRequestLogs(ctx context.Context, limit, offset int, user
 		if err := rows.Scan(
 			&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &createdAt,
+			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &l.UserAgent, &createdAt,
 			&l.UserName, &l.KeyName,
 		); err != nil {
 			return nil, 0, err
@@ -1132,7 +1132,7 @@ func (r *SQLiteRepo) GetRequestLogsCursor(ctx context.Context, limit int, cursor
 	dataQuery := fmt.Sprintf(`
 		SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream, 
 		       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code, 
-		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), l.created_at,
+		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.user_agent, ''), l.created_at,
 		       COALESCE(u.name, 'Unknown') as user_name,
 		       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -1159,7 +1159,7 @@ func (r *SQLiteRepo) GetRequestLogsCursor(ctx context.Context, limit int, cursor
 		if err := rows.Scan(
 			&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &createdAt,
+			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &l.UserAgent, &createdAt,
 			&l.UserName, &l.KeyName,
 		); err != nil {
 			return nil, &entity.CursorPageInfo{Limit: limit, TotalCount: total}, err

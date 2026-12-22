@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ type GatewayProxy struct {
 	coreClient      upstream.CoreClient
 	httpClient      *http.Client
 	rateLimiter     *RateLimiter
+	concurrency     *ConcurrencyLimiter
 	cache           *ResponseCache
 	health          *UpstreamHealth
 	circuitBreakers *CircuitBreakerRegistry
@@ -72,6 +74,7 @@ func NewGatewayProxy(cfg *config.Config, repo repository.Repository) *GatewayPro
 			Timeout: 0, // No global timeout for streaming SSE requests
 		},
 		rateLimiter: NewRateLimiter(),
+		concurrency: NewConcurrencyLimiter(),
 		cache:       NewResponseCache(),
 		health:      NewUpstreamHealth(),
 	}
@@ -90,6 +93,14 @@ func NewGatewayProxy(cfg *config.Config, repo repository.Repository) *GatewayPro
 		},
 	})
 	return p
+}
+
+// Concurrency returns the per-key in-flight limiter (observability/tests).
+func (p *GatewayProxy) Concurrency() *ConcurrencyLimiter {
+	if p == nil {
+		return nil
+	}
+	return p.concurrency
 }
 
 // ServeHTTP handles OpenAI/Anthropic-compatible API requests.
@@ -149,6 +160,7 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1b. Rate Limiting Check (Key-level & User-level)
+	p.setRateLimitHeaders(w, key, user)
 	if key.RateLimitRPM > 0 {
 		allowed, msg := p.rateLimiter.Allow("key:"+key.ID, key.RateLimitRPM, 0, 0)
 		if !allowed {
@@ -200,6 +212,18 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 2c. Per-Key Concurrency Cap (in-flight requests; 0 = unlimited)
+	if key.MaxConcurrent > 0 {
+		release, ok := p.concurrency.Acquire(key.ID, key.MaxConcurrent)
+		if !ok {
+			msg := fmt.Sprintf("API key concurrency limit reached (%d in-flight requests). Retry when in-flight requests complete.", key.MaxConcurrent)
+			w.Header().Set("Retry-After", "5")
+			p.writeJSONError(w, http.StatusTooManyRequests, msg, "concurrency_limit_exceeded")
+			return
+		}
+		defer release()
+	}
+
 	// 3. Handle Special Endpoint: GET /v1/models or /api/v1/models (Model Whitelist Filtering)
 	cleanPath := strings.TrimPrefix(r.URL.Path, "/api")
 	if (cleanPath == "/v1/models" || cleanPath == "/models") && r.Method == http.MethodGet {
@@ -209,6 +233,35 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Handle Completions / Upstream Forwarding
 	p.handleForwardRequest(w, r, user, key, startTime, clientIP)
+}
+
+// setRateLimitHeaders advertises the caller's current minute-window budget so
+// SDKs can self-throttle instead of waiting for a 429. When both key and user
+// limits apply, the tighter remaining budget wins. Unlimited callers get none.
+func (p *GatewayProxy) setRateLimitHeaders(w http.ResponseWriter, key *entity.APIKey, user *entity.User) {
+	limit, used, reset, found := 0, 0, 0, false
+	check := func(id string, rpm int) {
+		if rpm <= 0 {
+			return
+		}
+		u, r := p.rateLimiter.Used(id)
+		if !found || rpm-u < limit-used {
+			limit, used, reset, found = rpm, u, r, true
+		}
+	}
+	check("key:"+key.ID, key.RateLimitRPM)
+	check("user:"+user.ID, user.RateLimitRPM)
+	if !found {
+		return
+	}
+	remaining := limit - used
+	if remaining < 0 {
+		remaining = 0
+	}
+	h := w.Header()
+	h.Set("X-RateLimit-Limit", strconv.Itoa(limit))
+	h.Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
+	h.Set("X-RateLimit-Reset", strconv.Itoa(reset))
 }
 
 func (p *GatewayProxy) handleGetModels(w http.ResponseWriter, r *http.Request, user *entity.User, key *entity.APIKey) {
@@ -422,6 +475,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode:   http.StatusForbidden,
 				DurationMs:   duration,
 				ClientIP:     clientIP,
+				UserAgent:    r.UserAgent(),
 				ErrorMessage: errMsg,
 			})
 			return
@@ -445,6 +499,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 					StatusCode:   http.StatusForbidden,
 					DurationMs:   duration,
 					ClientIP:     clientIP,
+					UserAgent:    r.UserAgent(),
 					ErrorMessage: errMsg,
 				})
 				return
@@ -483,6 +538,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode: cached.StatusCode,
 				DurationMs: 1,
 				ClientIP:   clientIP,
+				UserAgent:  r.UserAgent(),
 			})
 			return
 		}
@@ -548,6 +604,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 			StatusCode:   http.StatusBadGateway,
 			DurationMs:   duration,
 			ClientIP:     clientIP,
+			UserAgent:    r.UserAgent(),
 			ErrorMessage: errMsg,
 		})
 		return
@@ -682,6 +739,7 @@ func (p *GatewayProxy) handleStreamingResponse(w http.ResponseWriter, r *http.Re
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		UserAgent:        r.UserAgent(),
 		RequestBody:      reqBody,
 		ResponseText:     completionSB.String(),
 	})
@@ -766,6 +824,7 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		UserAgent:        r.UserAgent(),
 		ErrorMessage:     errMsg,
 		RequestBody:      reqBody,
 		ResponseText:     extractCompletionText(respBytes),

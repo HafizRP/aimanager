@@ -82,8 +82,9 @@ type APIKey struct {
 	AllowedModels   string     `json:"allowed_models"` // Optional model scope
 	AllowedIPs      string     `json:"allowed_ips"`    // Optional IP/CIDR whitelist (comma/newline-separated)
 	RateLimitRPM    int        `json:"rate_limit_rpm"`
-	MaxTokensLimit  int        `json:"max_tokens_limit"`  // Lifetime token budget; 0 = unlimited
-	DailyTokenQuota int        `json:"daily_token_quota"` // WIB-day budget; 0 = unlimited
+	MaxTokensLimit  int        `json:"max_tokens_limit"`        // Lifetime token budget; 0 = unlimited
+	DailyTokenQuota int        `json:"daily_token_quota"`       // WIB-day budget; 0 = unlimited
+	MaxConcurrent   int        `json:"max_concurrent_requests"` // In-flight request cap; 0 = unlimited
 	IsActive        bool       `json:"is_active"`
 	CreatedAt       time.Time  `json:"created_at"`
 	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
@@ -186,6 +187,7 @@ type RequestLog struct {
 	StatusCode       int       `json:"status_code"`
 	DurationMs       int64     `json:"duration_ms"`
 	ClientIP         string    `json:"client_ip"`
+	UserAgent        string    `json:"user_agent,omitempty"`
 	ErrorMessage     string    `json:"error_message,omitempty"`
 	RequestBody      string    `json:"request_body,omitempty"`
 	ResponseText     string    `json:"response_text,omitempty"`
