@@ -30,6 +30,7 @@ type GatewayProxy struct {
 	coreClient      upstream.CoreClient
 	httpClient      *http.Client
 	rateLimiter     *RateLimiter
+	concurrency     *ConcurrencyLimiter
 	cache           *ResponseCache
 	health          *UpstreamHealth
 	circuitBreakers *CircuitBreakerRegistry
@@ -72,6 +73,7 @@ func NewGatewayProxy(cfg *config.Config, repo repository.Repository) *GatewayPro
 			Timeout: 0, // No global timeout for streaming SSE requests
 		},
 		rateLimiter: NewRateLimiter(),
+		concurrency: NewConcurrencyLimiter(),
 		cache:       NewResponseCache(),
 		health:      NewUpstreamHealth(),
 	}
@@ -90,6 +92,14 @@ func NewGatewayProxy(cfg *config.Config, repo repository.Repository) *GatewayPro
 		},
 	})
 	return p
+}
+
+// Concurrency returns the per-key in-flight limiter (observability/tests).
+func (p *GatewayProxy) Concurrency() *ConcurrencyLimiter {
+	if p == nil {
+		return nil
+	}
+	return p.concurrency
 }
 
 // ServeHTTP handles OpenAI/Anthropic-compatible API requests.
@@ -199,6 +209,18 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = p.repo.CreateSecurityEvent(ctx, &entity.SecurityEvent{Kind: "budget_cutoff", UserID: user.ID, APIKeyID: key.ID, Detail: msg, Action: "blocked"})
 			return
 		}
+	}
+
+	// 2c. Per-Key Concurrency Cap (in-flight requests; 0 = unlimited)
+	if key.MaxConcurrent > 0 {
+		release, ok := p.concurrency.Acquire(key.ID, key.MaxConcurrent)
+		if !ok {
+			msg := fmt.Sprintf("API key concurrency limit reached (%d in-flight requests). Retry when in-flight requests complete.", key.MaxConcurrent)
+			w.Header().Set("Retry-After", "5")
+			p.writeJSONError(w, http.StatusTooManyRequests, msg, "concurrency_limit_exceeded")
+			return
+		}
+		defer release()
 	}
 
 	// 3. Handle Special Endpoint: GET /v1/models or /api/v1/models (Model Whitelist Filtering)
