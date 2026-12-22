@@ -162,7 +162,10 @@
                     {{ end }}
                   </td>
                   <td class="text-dim small font-monospace">{{ .DurationMs }}ms</td>
-                  <td class="text-dim small font-monospace">{{ .ClientIP }}</td>
+                  <td class="text-dim small font-monospace">
+                    <div>{{ .ClientIP }}</div>
+                    {{ if .UserAgent }}<div class="text-truncate opacity-75" style="max-width: 220px; font-size: 0.68rem;" title="{{ .UserAgent }}"><i class="bi bi-globe"></i> {{ .UserAgent }}</div>{{ end }}
+                  </td>
                   <td class="text-end">
                     <div class="d-flex justify-content-end align-items-center gap-1">
                       <button type="button" class="btn-modern-ghost py-1 px-2" onclick="inspectLog({{ .ID }})" title="Inspect Request &amp; Response Payload">
@@ -562,7 +565,7 @@
               <td data-label="Tokens (In/Out/Total)" class="font-monospace small">${tokensDisplay}</td>
               <td data-label="Status">${statusBadge}</td>
               <td data-label="Duration" class="text-dim small font-monospace">${log.duration_ms}ms</td>
-              <td data-label="Client IP" class="text-dim small font-monospace">${escapeHtml(log.client_ip)}</td>
+              <td data-label="Client IP" class="text-dim small font-monospace">${escapeHtml(log.client_ip)}${log.user_agent ? `<div class="text-truncate opacity-75" style="max-width: 220px; font-size: 0.68rem;" title="${escapeHtml(log.user_agent)}"><i class="bi bi-globe"></i> ${escapeHtml(log.user_agent)}</div>` : ''}</td>
               <td data-label="Actions" class="text-end">
                 <div class="d-flex justify-content-end align-items-center gap-1">
                   <button type="button" class="btn-modern-ghost py-1 px-2" onclick="inspectLog(${log.id})" title="Inspect Request &amp; Response Payload">

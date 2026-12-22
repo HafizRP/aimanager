@@ -193,6 +193,7 @@ func (m *ModelAccessMiddleware) Handle(ctx *PipelineContext, next NextFunc) erro
 			StatusCode:   http.StatusForbidden,
 			DurationMs:   time.Since(ctx.StartTime).Milliseconds(),
 			ClientIP:     ctx.ClientIP,
+			UserAgent:    ctx.Request.UserAgent(),
 			ErrorMessage: errMsg,
 		})
 		return nil
@@ -212,6 +213,7 @@ func (m *ModelAccessMiddleware) Handle(ctx *PipelineContext, next NextFunc) erro
 				StatusCode:   http.StatusForbidden,
 				DurationMs:   time.Since(ctx.StartTime).Milliseconds(),
 				ClientIP:     ctx.ClientIP,
+				UserAgent:    ctx.Request.UserAgent(),
 				ErrorMessage: errMsg,
 			})
 			return nil

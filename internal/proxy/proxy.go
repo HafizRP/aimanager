@@ -474,6 +474,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode:   http.StatusForbidden,
 				DurationMs:   duration,
 				ClientIP:     clientIP,
+				UserAgent:    r.UserAgent(),
 				ErrorMessage: errMsg,
 			})
 			return
@@ -497,6 +498,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 					StatusCode:   http.StatusForbidden,
 					DurationMs:   duration,
 					ClientIP:     clientIP,
+					UserAgent:    r.UserAgent(),
 					ErrorMessage: errMsg,
 				})
 				return
@@ -535,6 +537,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 				StatusCode: cached.StatusCode,
 				DurationMs: 1,
 				ClientIP:   clientIP,
+				UserAgent:  r.UserAgent(),
 			})
 			return
 		}
@@ -600,6 +603,7 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 			StatusCode:   http.StatusBadGateway,
 			DurationMs:   duration,
 			ClientIP:     clientIP,
+			UserAgent:    r.UserAgent(),
 			ErrorMessage: errMsg,
 		})
 		return
@@ -734,6 +738,7 @@ func (p *GatewayProxy) handleStreamingResponse(w http.ResponseWriter, r *http.Re
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		UserAgent:        r.UserAgent(),
 		RequestBody:      reqBody,
 		ResponseText:     completionSB.String(),
 	})
@@ -818,6 +823,7 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 		StatusCode:       resp.StatusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
+		UserAgent:        r.UserAgent(),
 		ErrorMessage:     errMsg,
 		RequestBody:      reqBody,
 		ResponseText:     extractCompletionText(respBytes),
