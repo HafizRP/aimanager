@@ -82,6 +82,47 @@ func TestHasWildcard(t *testing.T) {
 	}
 }
 
+func TestAPIKey_HasEndpointAccess(t *testing.T) {
+	// Unrestricted: empty scope allows everything.
+	kAll := &entity.APIKey{}
+	for _, p := range []string{"/v1/chat/completions", "/v1/models", "/v1/messages", "/v1/embeddings", "/api/v1/chat/completions"} {
+		if !kAll.HasEndpointAccess(p) {
+			t.Errorf("unrestricted key should allow %s", p)
+		}
+	}
+
+	// Scoped to chat + models only.
+	kScoped := &entity.APIKey{AllowedEndpoints: `["chat","models"]`}
+	for _, p := range []string{"/v1/chat/completions", "/v1/models", "/api/v1/models", "chat"} {
+		if !kScoped.HasEndpointAccess(p) {
+			t.Errorf("chat/models-scoped key should allow %s", p)
+		}
+	}
+	for _, p := range []string{"/v1/messages", "/v1/embeddings", "/v1/responses"} {
+		if p != "/v1/responses" && kScoped.HasEndpointAccess(p) {
+			t.Errorf("chat/models-scoped key should block %s", p)
+		}
+	}
+	// /responses normalizes to chat.
+	if !kScoped.HasEndpointAccess("/v1/responses") {
+		t.Error("chat-scoped key should allow /v1/responses (chat scope)")
+	}
+
+	// Case-insensitive tokens.
+	kUpper := &entity.APIKey{AllowedEndpoints: `["CHAT"]`}
+	if !kUpper.HasEndpointAccess("/v1/chat/completions") {
+		t.Error("uppercase CHAT scope should allow chat")
+	}
+
+	// Normalize + token helpers.
+	if got := entity.NormalizeEndpointScope("/api/v1/messages"); got != entity.EndpointMessages {
+		t.Errorf("NormalizeEndpointScope messages = %q", got)
+	}
+	if !entity.IsEndpointScopeToken("embeddings") || entity.IsEndpointScopeToken("bogus") {
+		t.Error("IsEndpointScopeToken mismatch")
+	}
+}
+
 func TestExtractAPIKey(t *testing.T) {
 	// 1. Authorization: Bearer
 	req1 := httptest.NewRequest(http.MethodGet, "/v1/models", nil)

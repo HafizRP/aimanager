@@ -52,6 +52,14 @@ func (m *AuthMiddleware) Handle(ctx *PipelineContext, next NextFunc) error {
 		return nil
 	}
 
+	if !key.HasEndpointAccess(ctx.Request.URL.Path) {
+		scope := entity.NormalizeEndpointScope(ctx.Request.URL.Path)
+		msg := fmt.Sprintf("API key is not permitted to call endpoint scope '%s'. Allowed scopes: %v", scope, key.GetAllowedEndpoints())
+		ctx.WriteJSONError(http.StatusForbidden, msg, "endpoint_not_allowed")
+		_ = m.repo.CreateSecurityEvent(ctx.Context, &entity.SecurityEvent{Kind: "endpoint_blocked", UserID: user.ID, APIKeyID: key.ID, Detail: msg, Action: "blocked"})
+		return nil
+	}
+
 	ctx.APIKey = key
 	ctx.User = user
 	return next(ctx)

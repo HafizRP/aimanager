@@ -550,29 +550,31 @@ func NewKeyService(store Store, sync KeySyncer) *KeyService {
 
 // CreateKeyInput is the parsed payload for creating an API key.
 type CreateKeyInput struct {
-	UserID          string
-	Name            string
-	CustomKey       string
-	AllowedModels   string
-	AllowedIPs     string
-	RateLimitRPM    int
-	MaxTokensLimit  int
-	DailyTokenQuota int
-	MaxConcurrent   int
-	ExpiresAt       *time.Time
+	UserID           string
+	Name             string
+	CustomKey        string
+	AllowedModels    string
+	AllowedEndpoints string
+	AllowedIPs       string
+	RateLimitRPM     int
+	MaxTokensLimit   int
+	DailyTokenQuota  int
+	MaxConcurrent    int
+	ExpiresAt        *time.Time
 }
 
 // UpdateKeyInput is the parsed payload for updating an existing API key.
 type UpdateKeyInput struct {
-	ID              string
-	Name            string
-	AllowedModels   string
-	AllowedIPs     string
-	RateLimitRPM    int
-	MaxTokensLimit  int
-	DailyTokenQuota int
-	MaxConcurrent   int
-	ExpiresAt       *time.Time
+	ID               string
+	Name             string
+	AllowedModels    string
+	AllowedEndpoints string
+	AllowedIPs       string
+	RateLimitRPM     int
+	MaxTokensLimit   int
+	DailyTokenQuota  int
+	MaxConcurrent    int
+	ExpiresAt        *time.Time
 }
 
 // CreateKey creates an API key and syncs it to 9router Core.
@@ -617,21 +619,26 @@ func (s *KeyService) CreateKey(ctx context.Context, in CreateKeyInput) (*entity.
 	}
 
 	allowedModels := normalizeAllowedModels(in.AllowedModels)
+	allowedEndpoints, epErr := normalizeAllowedEndpoints(in.AllowedEndpoints)
+	if epErr != nil {
+		return nil, epErr
+	}
 	allowedIPs := strings.TrimSpace(in.AllowedIPs)
 
 	key := &entity.APIKey{
-		ID:              uuid.New().String(),
-		UserID:          in.UserID,
-		Key:             finalKey,
-		Name:            name,
-		AllowedModels:   allowedModels,
-		AllowedIPs:     allowedIPs,
-		RateLimitRPM:    rateLimitRPM,
-		MaxTokensLimit:  maxTokensLimit,
-		DailyTokenQuota: dailyQuota,
-		MaxConcurrent:   maxConcurrent,
-		IsActive:        true,
-		ExpiresAt:       in.ExpiresAt,
+		ID:               uuid.New().String(),
+		UserID:           in.UserID,
+		Key:              finalKey,
+		Name:             name,
+		AllowedModels:    allowedModels,
+		AllowedEndpoints: allowedEndpoints,
+		AllowedIPs:       allowedIPs,
+		RateLimitRPM:     rateLimitRPM,
+		MaxTokensLimit:   maxTokensLimit,
+		DailyTokenQuota:  dailyQuota,
+		MaxConcurrent:    maxConcurrent,
+		IsActive:         true,
+		ExpiresAt:        in.ExpiresAt,
 	}
 
 	if err := s.store.CreateAPIKey(ctx, key); err != nil {
@@ -686,8 +693,14 @@ func (s *KeyService) UpdateKey(ctx context.Context, in UpdateKeyInput) (*entity.
 		maxConcurrent = 0
 	}
 
+	allowedEndpoints, epErr := normalizeAllowedEndpoints(in.AllowedEndpoints)
+	if epErr != nil {
+		return nil, epErr
+	}
+
 	key.Name = name
 	key.AllowedModels = normalizeAllowedModels(in.AllowedModels)
+	key.AllowedEndpoints = allowedEndpoints
 	key.AllowedIPs = strings.TrimSpace(in.AllowedIPs)
 	key.RateLimitRPM = rateLimitRPM
 	key.MaxTokensLimit = maxTokensLimit
@@ -826,4 +839,40 @@ func normalizeAllowedModels(raw string) string {
 	}
 	b, _ := json.Marshal(clean)
 	return string(b)
+}
+
+// normalizeAllowedEndpoints validates and canonicalizes the endpoint scope.
+// Accepts JSON array or comma-separated tokens; empty/"*" means unrestricted ("").
+// Tokens are lowercased; unknown tokens are rejected.
+func normalizeAllowedEndpoints(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "*" {
+		return "", nil
+	}
+	list := entity.ParseAllowedModels(raw)
+	var clean []string
+	seen := map[string]bool{}
+	for _, p := range list {
+		tok := strings.ToLower(strings.TrimSpace(p))
+		if tok == "" {
+			continue
+		}
+		if tok == "*" {
+			return "", nil
+		}
+		// Accept full paths too (e.g. "/v1/chat/completions") by scope token.
+		tok = entity.NormalizeEndpointScope(tok)
+		if !entity.IsEndpointScopeToken(tok) {
+			return "", fmt.Errorf("invalid allowed_endpoints token %q: must be one of chat, models, messages, embeddings", tok)
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			clean = append(clean, tok)
+		}
+	}
+	if len(clean) == 0 {
+		return "", nil
+	}
+	b, _ := json.Marshal(clean)
+	return string(b), nil
 }

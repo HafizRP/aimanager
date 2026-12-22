@@ -160,6 +160,7 @@ func migrate(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE users ADD COLUMN rate_limit_rpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE users ADD COLUMN rate_limit_tpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_models TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_endpoints TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_ips TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN rate_limit_rpm INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN expires_at DATETIME;`)
