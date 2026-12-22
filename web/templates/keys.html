@@ -202,7 +202,7 @@
                 {{ if .LastUsedAt }}
                   <div>{{ formatDate .LastUsedAt }}</div>
                   {{ if .LastUsedIP }}
-                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}</div>
+                    <div class="text-secondary opacity-75" style="font-size: 0.72rem;"><i class="bi bi-geo-alt"></i> {{ .LastUsedIP }}{{ if .LastUsedCountry }} · {{ .LastUsedCountry }}{{ if .LastUsedCity }} · {{ .LastUsedCity }}{{ end }}{{ if .LastUsedRegion }} ({{ .LastUsedRegion }}){{ end }}{{ end }}</div>
                   {{ end }}
                 {{ else }}
                   <span class="text-secondary opacity-60">Never</span>
@@ -1041,7 +1041,7 @@ function renderKeyStats(data) {
     }
   }
   document.getElementById("keyStatsRPM").textContent = k.rate_limit_rpm > 0 ? `${k.rate_limit_rpm}/m` : "Unlimited";
-  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}` : "No recent IP";
+  document.getElementById("keyStatsLastIP").textContent = k.last_used_ip ? `IP: ${k.last_used_ip}${k.last_used_country ? ' · ' + k.last_used_country + (k.last_used_city ? ' · ' + k.last_used_city : '') + (k.last_used_region ? ' (' + k.last_used_region + ')' : '') : ''}` : "No recent IP";
 
   // 2. KPI Cards
   document.getElementById("keyStatsTotalReqs").textContent = fmtNum(s.total_requests);
