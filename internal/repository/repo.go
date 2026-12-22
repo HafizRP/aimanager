@@ -902,8 +902,8 @@ func (r *SQLiteRepo) GetKeyStats(ctx context.Context, keyID string) (*entity.Key
 // When log.CreatedAt is zero, the DB default (datetime('now')) is used.
 func (r *SQLiteRepo) CreateRequestLog(ctx context.Context, log *entity.RequestLog) error {
 	query := `INSERT INTO request_logs
-	          (user_id, api_key_id, path, method, model, is_stream, prompt_tokens, completion_tokens, total_tokens, status_code, duration_ms, client_ip, error_message, request_body, response_text, created_at)
-	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
+	          (user_id, api_key_id, path, method, model, is_stream, prompt_tokens, completion_tokens, total_tokens, status_code, duration_ms, client_ip, error_message, request_body, response_text, user_agent, created_at)
+	          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
 	isStream := 0
 	if log.IsStream {
 		isStream = 1
@@ -915,7 +915,7 @@ func (r *SQLiteRepo) CreateRequestLog(ctx context.Context, log *entity.RequestLo
 	_, err := r.db.ExecContext(ctx, query,
 		log.UserID, log.APIKeyID, log.Path, log.Method, log.Model, isStream,
 		log.PromptTokens, log.CompletionTokens, log.TotalTokens, log.StatusCode,
-		log.DurationMs, log.ClientIP, log.ErrorMessage, truncateLogText(log.RequestBody, entity.MaxStoredRequestBody), truncateLogText(log.ResponseText, 4096), createdAt,
+		log.DurationMs, log.ClientIP, log.ErrorMessage, truncateLogText(log.RequestBody, entity.MaxStoredRequestBody), truncateLogText(log.ResponseText, 4096), truncateLogText(log.UserAgent, 512), createdAt,
 	)
 	return err
 }
@@ -936,7 +936,7 @@ func (r *SQLiteRepo) GetRequestLogByID(ctx context.Context, id int64) (*entity.R
 	var reqBody, respText sql.NullString
 	err := r.db.QueryRowContext(ctx, `SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream,
 	       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code,
-	       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.request_body, ''), COALESCE(l.response_text, ''), l.created_at,
+	       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.request_body, ''), COALESCE(l.response_text, ''), COALESCE(l.user_agent, ''), l.created_at,
 	       COALESCE(u.name, 'Unknown') as user_name,
 	       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -945,7 +945,7 @@ func (r *SQLiteRepo) GetRequestLogByID(ctx context.Context, id int64) (*entity.R
 		WHERE l.id = ?`, id).Scan(
 		&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 		&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-		&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &reqBody, &respText, &createdAt,
+		&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &reqBody, &respText, &l.UserAgent, &createdAt,
 		&l.UserName, &l.KeyName,
 	)
 	if err != nil {
@@ -1027,7 +1027,7 @@ func (r *SQLiteRepo) GetRequestLogs(ctx context.Context, limit, offset int, user
 	dataQuery := fmt.Sprintf(`
 		SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream, 
 		       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code, 
-		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), l.created_at,
+		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.user_agent, ''), l.created_at,
 		       COALESCE(u.name, 'Unknown') as user_name,
 		       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -1052,7 +1052,7 @@ func (r *SQLiteRepo) GetRequestLogs(ctx context.Context, limit, offset int, user
 		if err := rows.Scan(
 			&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &createdAt,
+			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &l.UserAgent, &createdAt,
 			&l.UserName, &l.KeyName,
 		); err != nil {
 			return nil, 0, err
@@ -1124,7 +1124,7 @@ func (r *SQLiteRepo) GetRequestLogsCursor(ctx context.Context, limit int, cursor
 	dataQuery := fmt.Sprintf(`
 		SELECT l.id, l.user_id, l.api_key_id, l.path, l.method, l.model, l.is_stream, 
 		       l.prompt_tokens, l.completion_tokens, l.total_tokens, l.status_code, 
-		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), l.created_at,
+		       l.duration_ms, l.client_ip, COALESCE(l.error_message, ''), COALESCE(l.user_agent, ''), l.created_at,
 		       COALESCE(u.name, 'Unknown') as user_name,
 		       COALESCE(k.name, 'Deleted Key') as key_name
 		FROM request_logs l
@@ -1151,7 +1151,7 @@ func (r *SQLiteRepo) GetRequestLogsCursor(ctx context.Context, limit int, cursor
 		if err := rows.Scan(
 			&l.ID, &l.UserID, &l.APIKeyID, &l.Path, &l.Method, &l.Model, &isStream,
 			&l.PromptTokens, &l.CompletionTokens, &l.TotalTokens, &l.StatusCode,
-			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &createdAt,
+			&l.DurationMs, &l.ClientIP, &l.ErrorMessage, &l.UserAgent, &createdAt,
 			&l.UserName, &l.KeyName,
 		); err != nil {
 			return nil, &entity.CursorPageInfo{Limit: limit, TotalCount: total}, err

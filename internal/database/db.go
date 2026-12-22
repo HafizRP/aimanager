@@ -86,6 +86,7 @@ func migrate(db *sql.DB) error {
 		status_code INTEGER NOT NULL,
 		duration_ms INTEGER NOT NULL,
 		client_ip TEXT,
+		user_agent TEXT DEFAULT '',
 		error_message TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -169,6 +170,7 @@ func migrate(db *sql.DB) error {
 	_, _ = db.Exec(`ALTER TABLE api_keys ADD COLUMN daily_token_quota INTEGER DEFAULT 0;`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN request_body TEXT DEFAULT '';`)
 	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN response_text TEXT DEFAULT '';`)
+	_, _ = db.Exec(`ALTER TABLE request_logs ADD COLUMN user_agent TEXT DEFAULT '';`)
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS security_events (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		kind TEXT NOT NULL,

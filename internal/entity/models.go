@@ -176,6 +176,7 @@ type RequestLog struct {
 	StatusCode       int       `json:"status_code"`
 	DurationMs       int64     `json:"duration_ms"`
 	ClientIP         string    `json:"client_ip"`
+	UserAgent        string    `json:"user_agent,omitempty"`
 	ErrorMessage     string    `json:"error_message,omitempty"`
 	RequestBody      string    `json:"request_body,omitempty"`
 	ResponseText     string    `json:"response_text,omitempty"`

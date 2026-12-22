@@ -393,6 +393,7 @@ func TestRequestLogs(t *testing.T) {
 		StatusCode:       200,
 		DurationMs:       150,
 		ClientIP:         "127.0.0.1",
+		UserAgent:        "curl/8.0",
 	}
 
 	if err := repo.CreateRequestLog(ctx, logEntry); err != nil {
@@ -408,6 +409,16 @@ func TestRequestLogs(t *testing.T) {
 	}
 	if logs[0].Model != "ag/gemini-3.8-flash" {
 		t.Errorf("expected model 'ag/gemini-3.8-flash', got '%s'", logs[0].Model)
+	}
+	if logs[0].UserAgent != "curl/8.0" {
+		t.Errorf("expected UserAgent 'curl/8.0', got '%s'", logs[0].UserAgent)
+	}
+	byID, err := repo.GetRequestLogByID(ctx, logs[0].ID)
+	if err != nil {
+		t.Fatalf("GetRequestLogByID failed: %v", err)
+	}
+	if byID.UserAgent != "curl/8.0" {
+		t.Errorf("expected UserAgent 'curl/8.0' via GetRequestLogByID, got '%s'", byID.UserAgent)
 	}
 }
 
