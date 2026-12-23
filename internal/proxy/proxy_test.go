@@ -331,6 +331,31 @@ func TestGatewayProxy_MockCoreClient_GetModels(t *testing.T) {
 	}
 }
 
+func TestCopyEndToEndHeaders(t *testing.T) {
+	src := http.Header{
+		"Content-Type":     {"application/json"},
+		"Connection":       {"close"},
+		"Keep-Alive":       {"timeout=5"},
+		"Transfer-Encoding": {"chunked"},
+		"Upgrade":          {"h2c"},
+		"Proxy-Connection": {"keep-alive"},
+		"Authorization":    {"Bearer test"},
+	}
+	dst := http.Header{}
+	copyEndToEndHeaders(dst, src)
+
+	for _, dropped := range []string{"Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade", "Proxy-Connection"} {
+		if got := dst.Get(dropped); got != "" {
+			t.Errorf("hop-by-hop header %q leaked upstream: %q", dropped, got)
+		}
+	}
+	for _, kept := range []string{"Content-Type", "Authorization"} {
+		if got := dst.Get(kept); got == "" {
+			t.Errorf("end-to-end header %q was dropped", kept)
+		}
+	}
+}
+
 func TestAPIKey_IsIPAllowed(t *testing.T) {
 	// Nil key -> allowed
 	var nilKey *entity.APIKey
