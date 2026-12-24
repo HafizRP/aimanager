@@ -29,6 +29,116 @@ func setupTestRepo(t *testing.T) (*SQLiteRepo, func()) {
 	return repo, cleanup
 }
 
+func TestActiveSessionsManagement(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+
+	u := &entity.User{ID: "u-sess", Username: "sessuser", Name: "Session User", Role: "user", AllowedModels: `["*"]`, IsActive: true}
+	if err := repo.CreateUser(ctx, u); err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+	otherUser := &entity.User{ID: "u-other", Username: "otheruser", Name: "Other", Role: "user", AllowedModels: `["*"]`, IsActive: true}
+	if err := repo.CreateUser(ctx, otherUser); err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+
+	exp := time.Now().Add(24 * time.Hour)
+	curTok := "sess-current-000000000000000001"
+	otherTok := "sess-other-00000000000000000002"
+	if err := repo.CreateSession(ctx, curTok, "u-sess", exp, "10.0.0.1", "Mozilla/5.0 TestDevice"); err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if err := repo.CreateSession(ctx, otherTok, "u-sess", exp, "10.0.0.2", "curl/8.0"); err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if err := repo.CreateSession(ctx, "sess-foreign-000000000000000003", "u-other", exp, "10.0.0.3", "Elsewhere"); err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+
+	// List sessions: metadata present, token hashed into ID, current flagged.
+	sessions, err := repo.ListUserSessions(ctx, "u-sess", curTok)
+	if err != nil {
+		t.Fatalf("ListUserSessions failed: %v", err)
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d", len(sessions))
+	}
+	var cur, other entity.Session
+	for _, s := range sessions {
+		if s.IsCurrent {
+			cur = s
+		} else {
+			other = s
+		}
+	}
+	if cur.IP != "10.0.0.1" || cur.UserAgent != "Mozilla/5.0 TestDevice" {
+		t.Errorf("expected metadata on current session, got ip=%q ua=%q", cur.IP, cur.UserAgent)
+	}
+	if other.IP != "10.0.0.2" || other.IsCurrent {
+		t.Errorf("expected non-current session metadata, got %+v", other)
+	}
+	if cur.ID == curTok || len(cur.ID) != 16 {
+		t.Errorf("expected opaque 16-char session ID, got %q", cur.ID)
+	}
+
+	// TouchSession updates last_seen_at.
+	if err := repo.TouchSession(ctx, otherTok); err != nil {
+		t.Fatalf("TouchSession failed: %v", err)
+	}
+	sessions, _ = repo.ListUserSessions(ctx, "u-sess", curTok)
+	for _, s := range sessions {
+		if s.ID == other.ID && s.LastSeenAt == nil {
+			t.Errorf("expected last_seen_at set after TouchSession")
+		}
+	}
+
+	// Revoking by session ID removes only the matching session.
+	removed, err := repo.DeleteUserSession(ctx, "u-sess", other.ID)
+	if err != nil || !removed {
+		t.Fatalf("DeleteUserSession expected removed=true err=nil, got %v %v", removed, err)
+	}
+	if _, err := repo.GetSessionUser(ctx, otherTok); err == nil {
+		t.Errorf("expected revoked session to be gone")
+	}
+	if _, err := repo.GetSessionUser(ctx, curTok); err != nil {
+		t.Errorf("current session must survive revoke, got: %v", err)
+	}
+
+	// Cross-user revoke must fail (session ID belongs to another user).
+	foreign, _ := repo.ListUserSessions(ctx, "u-other", "")
+	if len(foreign) != 1 {
+		t.Fatalf("expected 1 foreign session, got %d", len(foreign))
+	}
+	removed, err = repo.DeleteUserSession(ctx, "u-sess", foreign[0].ID)
+	if err != nil || removed {
+		t.Errorf("expected cross-user revoke to be a no-op, got %v %v", removed, err)
+	}
+	if _, err := repo.GetSessionUser(ctx, "sess-foreign-000000000000000003"); err != nil {
+		t.Errorf("foreign session must survive, got: %v", err)
+	}
+
+	// DeleteOtherUserSessions leaves only the current token.
+	if err := repo.CreateSession(ctx, "sess-third-0000000000000000003", "u-sess", exp, "10.0.0.4", "Third"); err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	n, err := repo.DeleteOtherUserSessions(ctx, "u-sess", curTok)
+	if err != nil {
+		t.Fatalf("DeleteOtherUserSessions failed: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("expected 1 other session revoked, got %d", n)
+	}
+	remaining, _ := repo.ListUserSessions(ctx, "u-sess", curTok)
+	if len(remaining) != 1 || !remaining[0].IsCurrent {
+		t.Errorf("expected only the current session to remain, got %+v", remaining)
+	}
+	if _, err := repo.GetSessionUser(ctx, "sess-foreign-000000000000000003"); err != nil {
+		t.Errorf("other user's session must survive DeleteOtherUserSessions, got: %v", err)
+	}
+}
+
 func TestUserOperations(t *testing.T) {
 	repo, cleanup := setupTestRepo(t)
 	defer cleanup()

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"9router-gateway/internal/usecase"
 )
 
 // UpdateProfilePost handles profile display name updates from web forms.
@@ -34,6 +36,57 @@ func (h *Handler) UpdateProfilePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.Redirect(w, r, "/profile?msg="+url.QueryEscape("Profile updated successfully"), http.StatusSeeOther)
+}
+
+// RevokeProfileSession signs out one of the current user's other sessions.
+func (h *Handler) RevokeProfileSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	currentUser := GetUserFromContext(ctx)
+	if currentUser == nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	_ = r.ParseForm()
+	sessionID := strings.TrimSpace(r.FormValue("session_id"))
+	currentToken := sessionToken(r)
+	if sessionID == "" {
+		http.Redirect(w, r, "/profile?error="+url.QueryEscape("Session ID is required"), http.StatusSeeOther)
+		return
+	}
+	if usecase.SessionTokenID(currentToken) == sessionID {
+		http.Redirect(w, r, "/profile?error="+url.QueryEscape("Cannot revoke the current session — use Sign Out instead"), http.StatusSeeOther)
+		return
+	}
+	removed, err := h.auth.RevokeSession(ctx, currentUser.ID, sessionID)
+	if err != nil {
+		http.Redirect(w, r, "/profile?error="+url.QueryEscape("Failed to revoke session"), http.StatusSeeOther)
+		return
+	}
+	if !removed {
+		http.Redirect(w, r, "/profile?error="+url.QueryEscape("Session not found"), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/profile?msg="+url.QueryEscape("Session revoked"), http.StatusSeeOther)
+}
+
+// RevokeOtherProfileSessions signs out every session of the current user except this one.
+func (h *Handler) RevokeOtherProfileSessions(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	currentUser := GetUserFromContext(ctx)
+	if currentUser == nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	n, err := h.auth.RevokeOtherSessions(ctx, currentUser.ID, sessionToken(r))
+	if err != nil {
+		http.Redirect(w, r, "/profile?error="+url.QueryEscape("Failed to revoke sessions"), http.StatusSeeOther)
+		return
+	}
+	if n == 0 {
+		http.Redirect(w, r, "/profile?msg="+url.QueryEscape("No other active sessions"), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/profile?msg="+url.QueryEscape(fmt.Sprintf("%d other session(s) revoked", n)), http.StatusSeeOther)
 }
 
 // APIUpdateProfile handles JSON profile updates.

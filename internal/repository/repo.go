@@ -94,11 +94,15 @@ type SettingsRepository interface {
 
 // SessionRepository handles web UI user sessions.
 type SessionRepository interface {
-	CreateSession(ctx context.Context, token, userID string, expiresAt time.Time) error
+	CreateSession(ctx context.Context, token, userID string, expiresAt time.Time, meta ...string) error
 	GetSessionUser(ctx context.Context, token string) (*entity.User, error)
 	DeleteSession(ctx context.Context, token string) error
 	DeleteUserSessions(ctx context.Context, userID string) error
 	CleanExpiredSessions(ctx context.Context) error
+	TouchSession(ctx context.Context, token string) error
+	ListUserSessions(ctx context.Context, userID, currentToken string) ([]entity.Session, error)
+	DeleteUserSession(ctx context.Context, userID, sessionID string) (bool, error)
+	DeleteOtherUserSessions(ctx context.Context, userID, currentToken string) (int, error)
 }
 
 // LoginAttemptRepository handles IP brute force protection records.
@@ -1755,11 +1759,114 @@ func (r *SQLiteRepo) GetSettingDefault(ctx context.Context, key, fallback string
 
 // Server-Side Sessions Implementation
 
-// CreateSession stores a new server-side session token.
-func (r *SQLiteRepo) CreateSession(ctx context.Context, token, userID string, expiresAt time.Time) error {
-	query := `INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, datetime('now'), ?)`
-	_, err := r.db.ExecContext(ctx, query, token, userID, expiresAt.UTC().Format("2006-01-02 15:04:05"))
+// CreateSession stores a new server-side session token. Optional meta is
+// (ip, userAgent) recorded for the Active Sessions view.
+func (r *SQLiteRepo) CreateSession(ctx context.Context, token, userID string, expiresAt time.Time, meta ...string) error {
+	ip, ua := "", ""
+	if len(meta) > 0 {
+		ip = meta[0]
+	}
+	if len(meta) > 1 {
+		ua = meta[1]
+		if len(ua) > 255 {
+			ua = ua[:255]
+		}
+	}
+	query := `INSERT INTO sessions (token, user_id, created_at, expires_at, ip, user_agent, last_seen_at) VALUES (?, ?, datetime('now'), ?, ?, ?, datetime('now'))`
+	_, err := r.db.ExecContext(ctx, query, token, userID, expiresAt.UTC().Format("2006-01-02 15:04:05"), ip, ua)
 	return err
+}
+
+// TouchSession bumps last_seen_at, rate-limited to one write per 60 seconds.
+func (r *SQLiteRepo) TouchSession(ctx context.Context, token string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = datetime('now') WHERE token = ? AND (last_seen_at IS NULL OR last_seen_at < datetime('now', '-60 seconds'))`, token)
+	return err
+}
+
+// ListUserSessions returns active (non-expired) sessions for a user with their
+// tokens replaced by opaque IDs. IsCurrent is set for the matching current token.
+func (r *SQLiteRepo) ListUserSessions(ctx context.Context, userID, currentToken string) ([]entity.Session, error) {
+	query := `SELECT token, ip, user_agent, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > datetime('now') ORDER BY COALESCE(last_seen_at, created_at) DESC`
+	rows, err := r.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	currentID := ""
+	if currentToken != "" {
+		currentID = usecase.SessionTokenID(currentToken)
+	}
+	sessions := []entity.Session{}
+	for rows.Next() {
+		var token, ip, ua, createdAt, expiresAt string
+		var lastSeen sql.NullString
+		if err := rows.Scan(&token, &ip, &ua, &createdAt, &lastSeen, &expiresAt); err != nil {
+			return nil, err
+		}
+		id := usecase.SessionTokenID(token)
+		s := entity.Session{
+			ID:        id,
+			UserID:    userID,
+			IP:        ip,
+			UserAgent: ua,
+			CreatedAt: parseTimeFlexible(createdAt),
+			ExpiresAt: parseTimeFlexible(expiresAt),
+			IsCurrent: id == currentID,
+		}
+		if lastSeen.Valid && lastSeen.String != "" {
+			t := parseTimeFlexible(lastSeen.String)
+			s.LastSeenAt = &t
+		}
+		sessions = append(sessions, s)
+	}
+	return sessions, rows.Err()
+}
+
+// DeleteUserSession revokes one of a user's sessions identified by its opaque
+// session ID (hash of the token). Never touches the caller's own token — the
+// handler refuses current-session revokes before calling this.
+func (r *SQLiteRepo) DeleteUserSession(ctx context.Context, userID, sessionID string) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	rows, err := r.db.QueryContext(ctx, `SELECT token FROM sessions WHERE user_id = ?`, userID)
+	if err != nil {
+		return false, err
+	}
+	var token string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if usecase.SessionTokenID(t) == sessionID {
+			token = t
+			break
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if token == "" {
+		return false, nil
+	}
+	if _, err := r.db.ExecContext(ctx, "DELETE FROM sessions WHERE token = ? AND user_id = ?", token, userID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DeleteOtherUserSessions revokes every session for a user except currentToken.
+func (r *SQLiteRepo) DeleteOtherUserSessions(ctx context.Context, userID, currentToken string) (int, error) {
+	res, err := r.db.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ? AND token != ?", userID, currentToken)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // GetSessionUser returns the active user associated with a session token.

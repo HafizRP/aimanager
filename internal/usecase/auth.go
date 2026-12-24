@@ -162,17 +162,45 @@ func (s *AuthService) GetUserLoginAudits(ctx context.Context, userID string, lim
 }
 
 // StartSession creates a server-side session row and returns its token.
-func (s *AuthService) StartSession(ctx context.Context, userID string) (string, time.Time, error) {
+// Optional meta is (clientIP, userAgent) for the Active Sessions view.
+func (s *AuthService) StartSession(ctx context.Context, userID string, meta ...string) (string, time.Time, error) {
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return "", time.Time{}, err
 	}
 	token := hex.EncodeToString(tokenBytes)
 	expiresAt := time.Now().Add(s.sessionTTL)
-	if err := s.store.CreateSession(ctx, token, userID, expiresAt); err != nil {
+	if err := s.store.CreateSession(ctx, token, userID, expiresAt, meta...); err != nil {
 		return "", time.Time{}, err
 	}
 	return token, expiresAt, nil
+}
+
+// SessionTokenID returns the opaque public identifier for a session token
+// (first 16 hex chars of its SHA-256). Raw tokens never leave the server.
+func SessionTokenID(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// TouchSession updates the session's last-seen timestamp (throttled in the repo).
+func (s *AuthService) TouchSession(ctx context.Context, token string) error {
+	return s.store.TouchSession(ctx, token)
+}
+
+// ListSessions returns the user's active sessions with IsCurrent marked.
+func (s *AuthService) ListSessions(ctx context.Context, userID, currentToken string) ([]entity.Session, error) {
+	return s.store.ListUserSessions(ctx, userID, currentToken)
+}
+
+// RevokeSession deletes one of the user's sessions by its opaque session ID.
+func (s *AuthService) RevokeSession(ctx context.Context, userID, sessionID string) (bool, error) {
+	return s.store.DeleteUserSession(ctx, userID, sessionID)
+}
+
+// RevokeOtherSessions deletes every session of the user except currentToken.
+func (s *AuthService) RevokeOtherSessions(ctx context.Context, userID, currentToken string) (int, error) {
+	return s.store.DeleteOtherUserSessions(ctx, userID, currentToken)
 }
 
 // GetSessionUser resolves a session token to a user.
