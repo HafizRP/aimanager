@@ -242,3 +242,102 @@ func TestProfile_UpdatePasswordWithRedirect(t *testing.T) {
 		t.Errorf("expected redirect to /profile?msg=..., got %s", loc)
 	}
 }
+
+func TestProfile_ActiveSessions(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.InitDB(filepath.Join(tempDir, "test.db"))
+	if err != nil {
+		t.Fatalf("failed to init db: %v", err)
+	}
+	defer db.Close()
+
+	repo := repository.NewSQLiteRepo(db)
+	cfg := &config.Config{SessionSecret: "test-secret-32-chars-long-123456"}
+	h, err := NewHandler(cfg, repo, nil, nil)
+	if err != nil {
+		t.Fatalf("NewHandler failed: %v", err)
+	}
+
+	ctx := context.Background()
+	user := &entity.User{
+		ID: "u-sess-1", Username: "sessprof", Name: "Session Prof",
+		PasswordHash: "hash", Role: "user", TokenQuota: 1000,
+		AllowedModels: `["*"]`, IsActive: true,
+	}
+	if err := repo.CreateUser(ctx, user); err != nil {
+		t.Fatalf("CreateUser failed: %v", err)
+	}
+
+	curTok, _, err := h.auth.StartSession(ctx, user.ID, "10.0.0.9", "CurrentBrowser/1.0")
+	if err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+	otherTok, _, err := h.auth.StartSession(ctx, user.ID, "10.0.0.7", "OtherBrowser/2.0")
+	if err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+
+	authCtx := context.WithValue(ctx, userContextKey, user)
+
+	// Profile page lists sessions but never leaks raw tokens.
+	req := httptest.NewRequest(http.MethodGet, "/profile", nil).WithContext(authCtx)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: curTok})
+	rr := httptest.NewRecorder()
+	h.ProfilePage(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 from ProfilePage, got %d", rr.Code)
+	}
+	body := rr.Body.String()
+	for _, want := range []string{"Active Sessions", "This device", "10.0.0.9", "10.0.0.7", "CurrentBrowser/1.0", "OtherBrowser/2.0"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected profile page to contain %q", want)
+		}
+	}
+	if strings.Contains(body, curTok) || strings.Contains(body, otherTok) {
+		t.Error("profile page leaked a raw session token")
+	}
+
+	// Revoking the current session is refused.
+	form := url.Values{"session_id": {usecase.SessionTokenID(curTok)}}
+	req = httptest.NewRequest(http.MethodPost, "/profile/sessions/revoke", strings.NewReader(form.Encode())).WithContext(authCtx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: curTok})
+	rr = httptest.NewRecorder()
+	h.RevokeProfileSession(rr, req)
+	if !strings.Contains(rr.Header().Get("Location"), "error=") {
+		t.Errorf("expected error redirect for current-session revoke, got %s", rr.Header().Get("Location"))
+	}
+	if _, err := repo.GetSessionUser(ctx, curTok); err != nil {
+		t.Errorf("current session must remain valid, got %v", err)
+	}
+
+	// Revoking another session succeeds.
+	form = url.Values{"session_id": {usecase.SessionTokenID(otherTok)}}
+	req = httptest.NewRequest(http.MethodPost, "/profile/sessions/revoke", strings.NewReader(form.Encode())).WithContext(authCtx)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: curTok})
+	rr = httptest.NewRecorder()
+	h.RevokeProfileSession(rr, req)
+	if !strings.Contains(rr.Header().Get("Location"), "msg=") {
+		t.Errorf("expected success redirect, got %s", rr.Header().Get("Location"))
+	}
+	if _, err := repo.GetSessionUser(ctx, otherTok); err == nil {
+		t.Error("expected other session to be revoked")
+	}
+
+	// Revoke-others leaves only the current session.
+	if _, _, err := h.auth.StartSession(ctx, user.ID); err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/profile/sessions/revoke-others", nil).WithContext(authCtx)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: curTok})
+	rr = httptest.NewRecorder()
+	h.RevokeOtherProfileSessions(rr, req)
+	if !strings.Contains(rr.Header().Get("Location"), "msg=") {
+		t.Errorf("expected success redirect, got %s", rr.Header().Get("Location"))
+	}
+	sessions, err := repo.ListUserSessions(ctx, user.ID, curTok)
+	if err != nil || len(sessions) != 1 || !sessions[0].IsCurrent {
+		t.Errorf("expected only current session to remain, got %+v err=%v", sessions, err)
+	}
+}

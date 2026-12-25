@@ -257,6 +257,8 @@ func NewRouter(cfg *config.Config, db *sql.DB, repo repository.Repository, h *v1
 		authRouter.Get("/api/endpoints/export", h.APIEndpointsExport)
 		authRouter.Get("/profile", h.ProfilePage)
 		authRouter.Post("/profile", h.UpdateProfilePost)
+		authRouter.Post("/profile/sessions/revoke", h.RevokeProfileSession)
+		authRouter.Post("/profile/sessions/revoke-others", h.RevokeOtherProfileSessions)
 		authRouter.Post("/api/profile", h.APIUpdateProfile)
 		authRouter.Get("/api/profile/login-audits/export", h.ExportOwnLoginAudits)
 		authRouter.Get("/usage", h.UsagePage)

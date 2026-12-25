@@ -78,11 +78,15 @@ type (
 	}
 
 	SessionStore interface {
-		CreateSession(ctx context.Context, token, userID string, expiresAt time.Time) error
+		CreateSession(ctx context.Context, token, userID string, expiresAt time.Time, meta ...string) error
 		GetSessionUser(ctx context.Context, token string) (*entity.User, error)
 		DeleteSession(ctx context.Context, token string) error
 		DeleteUserSessions(ctx context.Context, userID string) error
 		CleanExpiredSessions(ctx context.Context) error
+		TouchSession(ctx context.Context, token string) error
+		ListUserSessions(ctx context.Context, userID, currentToken string) ([]entity.Session, error)
+		DeleteUserSession(ctx context.Context, userID, sessionID string) (bool, error)
+		DeleteOtherUserSessions(ctx context.Context, userID, currentToken string) (int, error)
 	}
 
 	LoginAttemptStore interface {

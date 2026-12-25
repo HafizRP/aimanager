@@ -309,9 +309,44 @@ func (f *fakeStore) GetSettingDefault(ctx context.Context, k, fallback string) s
 }
 
 // SessionStore
-func (f *fakeStore) CreateSession(ctx context.Context, token, userID string, exp time.Time) error {
+func (f *fakeStore) CreateSession(ctx context.Context, token, userID string, exp time.Time, meta ...string) error {
 	f.sessions[token] = userID
 	return nil
+}
+func (f *fakeStore) TouchSession(ctx context.Context, token string) error { return nil }
+func (f *fakeStore) ListUserSessions(ctx context.Context, userID, currentToken string) ([]entity.Session, error) {
+	var out []entity.Session
+	curID := ""
+	if currentToken != "" {
+		curID = SessionTokenID(currentToken)
+	}
+	for t, uid := range f.sessions {
+		if uid != userID {
+			continue
+		}
+		id := SessionTokenID(t)
+		out = append(out, entity.Session{ID: id, UserID: uid, IsCurrent: id == curID})
+	}
+	return out, nil
+}
+func (f *fakeStore) DeleteUserSession(ctx context.Context, userID, sessionID string) (bool, error) {
+	for t, uid := range f.sessions {
+		if uid == userID && SessionTokenID(t) == sessionID {
+			delete(f.sessions, t)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeStore) DeleteOtherUserSessions(ctx context.Context, userID, currentToken string) (int, error) {
+	n := 0
+	for t, uid := range f.sessions {
+		if uid == userID && t != currentToken {
+			delete(f.sessions, t)
+			n++
+		}
+	}
+	return n, nil
 }
 func (f *fakeStore) GetSessionUser(ctx context.Context, token string) (*entity.User, error) {
 	userID, ok := f.sessions[token]
@@ -493,6 +528,63 @@ func TestAuthService_SessionLifecycle(t *testing.T) {
 	}
 	if _, err := svc.GetSessionUser(ctx, token); err == nil {
 		t.Fatal("expected session gone after delete")
+	}
+}
+
+func TestAuthService_ActiveSessions(t *testing.T) {
+	store := newFakeStore()
+	store.users["u1"] = &entity.User{ID: "u1", Username: "hafiz", IsActive: true}
+	svc := NewAuthService(store, "test-secret", "admin", "admin")
+	ctx := context.Background()
+
+	curToken, _, err := svc.StartSession(ctx, "u1", "10.0.0.1", "Browser/1")
+	if err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+	otherToken, _, err := svc.StartSession(ctx, "u1", "10.0.0.2", "Browser/2")
+	if err != nil {
+		t.Fatalf("StartSession failed: %v", err)
+	}
+
+	if err := svc.TouchSession(ctx, curToken); err != nil {
+		t.Fatalf("TouchSession failed: %v", err)
+	}
+
+	sessions, err := svc.ListSessions(ctx, "u1", curToken)
+	if err != nil || len(sessions) != 2 {
+		t.Fatalf("expected 2 sessions, got %d err=%v", len(sessions), err)
+	}
+	curCount := 0
+	for _, s := range sessions {
+		if s.IsCurrent {
+			curCount++
+		}
+		if s.ID == curToken || s.ID == otherToken {
+			t.Errorf("raw token leaked in session ID: %s", s.ID)
+		}
+	}
+	if curCount != 1 {
+		t.Errorf("expected exactly 1 current session, got %d", curCount)
+	}
+
+	removed, err := svc.RevokeSession(ctx, "u1", SessionTokenID(otherToken))
+	if err != nil || !removed {
+		t.Fatalf("RevokeSession expected removed, got %v %v", removed, err)
+	}
+	if _, err := svc.GetSessionUser(ctx, otherToken); err == nil {
+		t.Error("expected revoked session gone")
+	}
+	if _, err := svc.GetSessionUser(ctx, curToken); err != nil {
+		t.Errorf("current session must survive, got %v", err)
+	}
+
+	thirdToken, _, _ := svc.StartSession(ctx, "u1")
+	n, err := svc.RevokeOtherSessions(ctx, "u1", curToken)
+	if err != nil || n != 1 {
+		t.Fatalf("expected 1 other session revoked, got %d err=%v", n, err)
+	}
+	if _, err := svc.GetSessionUser(ctx, thirdToken); err == nil {
+		t.Error("expected third session revoked")
 	}
 }
 

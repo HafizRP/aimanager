@@ -418,6 +418,19 @@ type LoginAudit struct {
 	UserName string `json:"user_name,omitempty"`
 }
 
+// Session is a server-side web UI session row. ID is an opaque hash of the
+// session token (the raw token is never exposed to templates or APIs).
+type Session struct {
+	ID         string     `json:"id"`
+	UserID     string     `json:"user_id,omitempty"`
+	IP         string     `json:"ip"`
+	UserAgent  string     `json:"user_agent,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	IsCurrent  bool       `json:"is_current"`
+}
+
 // KeyStatsSummary aggregates high-level performance and usage metrics for an API key.
 type KeyStatsSummary struct {
 	TotalRequests         int     `json:"total_requests"`

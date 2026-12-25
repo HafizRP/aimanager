@@ -223,6 +223,7 @@ func (h *Handler) ProfilePage(w http.ResponseWriter, r *http.Request) {
 	keyCount := 0
 	var userModel string
 	var loginAudits []entity.LoginAudit
+	var sessions []entity.Session
 	if currentUser != nil {
 		if keys, err := h.repo.GetAPIKeysByUserID(ctx, currentUser.ID); err == nil {
 			keyCount = len(keys)
@@ -234,6 +235,9 @@ func (h *Handler) ProfilePage(w http.ResponseWriter, r *http.Request) {
 		if audits, err := h.repo.GetUserLoginAudits(ctx, currentUser.ID, 10); err == nil {
 			loginAudits = audits
 		}
+		if list, err := h.auth.ListSessions(ctx, currentUser.ID, sessionToken(r)); err == nil {
+			sessions = list
+		}
 	}
 
 	h.render(w, r, "profile.html", "base.html", map[string]interface{}{
@@ -242,6 +246,7 @@ func (h *Handler) ProfilePage(w http.ResponseWriter, r *http.Request) {
 		"KeyCount":    keyCount,
 		"UserModel":   userModel,
 		"LoginAudits": loginAudits,
+		"Sessions":    sessions,
 		"SuccessMsg":  r.URL.Query().Get("msg"),
 		"ErrorMsg":    r.URL.Query().Get("error"),
 	})

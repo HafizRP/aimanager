@@ -359,7 +359,8 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, tmplName, layou
 const sessionCookieName = "gw_session"
 
 func (h *Handler) setSessionCookie(w http.ResponseWriter, r *http.Request, user *entity.User) {
-	token, _, err := h.auth.StartSession(r.Context(), user.ID)
+	clientIP := proxy.GetClientIP(r)
+	token, _, err := h.auth.StartSession(r.Context(), user.ID, clientIP, r.UserAgent())
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to store session in database")
 		return
@@ -402,7 +403,16 @@ func (h *Handler) getSessionUser(r *http.Request) *entity.User {
 	if err != nil {
 		return nil
 	}
+	_ = h.auth.TouchSession(r.Context(), cookie.Value)
 	return user
+}
+
+// sessionToken returns the raw gw_session cookie value ("" when absent).
+func sessionToken(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		return c.Value
+	}
+	return ""
 }
 
 func (h *Handler) getCSRFToken(r *http.Request) string {

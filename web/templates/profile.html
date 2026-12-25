@@ -113,6 +113,62 @@
   </div>
 </div>
 
+<div class="card-modern mt-4">
+  <div class="p-3 border-bottom border-secondary border-opacity-10 d-flex flex-wrap gap-2 justify-content-between align-items-center">
+    <div>
+      <h6 class="fw-bold text-light mb-0 d-flex align-items-center gap-2">
+        <i class="bi bi-laptop text-indigo"></i> Active Sessions
+      </h6>
+      <span class="text-dim small" style="font-size:0.75rem;">Devices currently signed in to your account</span>
+    </div>
+    <form action="/profile/sessions/revoke-others" method="POST" class="d-inline-flex">
+      <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+      <button type="submit" class="btn btn-modern-ghost btn-sm d-inline-flex align-items-center gap-1.5 py-1" title="Sign out all other devices">
+        <i class="bi bi-box-arrow-right text-warning"></i> Sign Out Other Devices
+      </button>
+    </form>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Device</th>
+          <th>IP Address</th>
+          <th>Signed In</th>
+          <th>Last Seen</th>
+          <th><span class="visually-hidden">Action</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{ range $.Sessions }}
+        <tr>
+          <td class="small">
+            <span class="text-light d-inline-block text-truncate" style="max-width: 280px;" title="{{ .UserAgent }}">{{ if .UserAgent }}{{ .UserAgent }}{{ else }}Unknown device{{ end }}</span>
+            {{ if .IsCurrent }}<span class="badge-modern badge-emerald ms-1">This device</span>{{ end }}
+          </td>
+          <td class="small">{{ if .IP }}<span class="font-monospace text-light">{{ .IP }}</span>{{ else }}<span class="text-dim">-</span>{{ end }}</td>
+          <td class="small text-dim">{{ formatDate .CreatedAt }}</td>
+          <td class="small text-dim">{{ if .LastSeenAt }}{{ formatDate .LastSeenAt }}{{ else }}-{{ end }}</td>
+          <td class="text-end">
+            {{ if not .IsCurrent }}
+            <form action="/profile/sessions/revoke" method="POST" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ $.CSRFToken }}">
+              <input type="hidden" name="session_id" value="{{ .ID }}">
+              <button type="submit" class="btn btn-modern-ghost btn-sm py-1 px-2" title="Revoke Session"><i class="bi bi-x-circle text-rose"></i></button>
+            </form>
+            {{ end }}
+          </td>
+        </tr>
+        {{ else }}
+        <tr>
+          <td colspan="5" class="text-center text-dim py-4">No active sessions.</td>
+        </tr>
+        {{ end }}
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <!-- Edit Profile Modal -->
 <div class="modal fade" id="editProfileModal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
