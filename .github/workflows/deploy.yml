@@ -20,15 +20,24 @@ jobs:
       run:
         working-directory: /home/b14/aimanager
     steps:
-      # NOTE: sync + build + up run inside ONE step on purpose. The server
-      # checkout at this path is shared by every run, so overlapping deploys
-      # (fast PR merges -> cancel-in-progress cancels mid-flight) used to race
-      # on the git ref lock and on the docker build cache:
-      #   error: cannot lock ref 'refs/remotes/origin/master':
-      #   is at <sha> but expected <sha>
-      # A file lock serialises the whole deploy; the fetch retry loop absorbs
-      # the residual race against a still-dying predecessor.
-      - name: Sync, build & deploy (docker compose, serialised)
+      # NOTE: fetch + export + build + up run inside ONE step on purpose, under a
+      # single file lock. Overlapping deploys (fast PR merges ->
+      # cancel-in-progress cancels mid-flight) used to race on the git ref lock:
+      #   error: cannot lock ref 'refs/remotes/origin/master': ...
+      #
+      # IMPORTANT: the server checkout at /home/b14/aimanager is SHARED with
+      # other automation on this host (feature-branch jobs, cron agents). This
+      # workflow therefore NEVER mutates it:
+      #   * no `git reset --hard` — that destroys in-flight uncommitted work and
+      #     moves whatever branch is checked out;
+      #   * no build from that directory — `COPY . .` in the Dockerfile would
+      #     bake untracked/leftover files into the released image.
+      # Instead, the exact commit $GITHUB_SHA is exported with `git archive`
+      # into a pristine tree and the gateway image is built from THAT tree,
+      # while `--project-directory /home/b14/aimanager` keeps the runtime
+      # Compose semantics (project name, .env resolution, data/ volumes) on the
+      # live server directory, unchanged.
+      - name: Sync, build & deploy (pristine build, serialised)
         run: |
           set -euo pipefail
           LOCK_FILE=/tmp/aimanager-deploy.lock
@@ -37,31 +46,78 @@ jobs:
             echo "::error::timed out waiting for deploy lock $LOCK_FILE"
             exit 1
           fi
-          echo "→ Acquired deploy lock, syncing checkout to $GITHUB_SHA..."
+
+          DEPLOY_DIR=/home/b14/.cache/aimanager-deploy
+          MIRROR="$DEPLOY_DIR/repo.git"
+          SRC="$DEPLOY_DIR/src/$GITHUB_SHA"
+          OVERRIDE="$DEPLOY_DIR/build-context.override.yml"
+
+          mkdir -p "$DEPLOY_DIR/src"
+          if [ ! -d "$MIRROR" ]; then
+            echo "→ Bootstrapping dedicated deploy mirror (first run)..."
+            git clone --mirror --quiet https://github.com/HafizRP/aimanager.git "$MIRROR"
+          fi
+
+          echo "→ Fetching $GITHUB_SHA into deploy mirror..."
           for attempt in 1 2 3 4 5 6; do
-            if git fetch --force origin; then
+            if git --git-dir="$MIRROR" fetch --force --prune origin '+refs/heads/*:refs/remotes/origin/*'; then
               break
             fi
             if [ "$attempt" -eq 6 ]; then
-              echo "::error::git fetch failed after 6 attempts (ref lock contention)"
+              echo "::error::git fetch failed after 6 attempts"
               exit 1
             fi
-            echo "::warning::git fetch attempt $attempt failed (ref lock contention), retrying..."
+            echo "::warning::git fetch attempt $attempt failed, retrying..."
             sleep $((attempt * 2))
           done
-          git reset --hard "$GITHUB_SHA"
-          git status --short | head -5 || true
-          echo "→ Building gateway image..."
-          docker compose build gateway
+
+          if ! git --git-dir="$MIRROR" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            echo "→ $GITHUB_SHA not in mirror heads yet, fetching by SHA..."
+            git --git-dir="$MIRROR" fetch --force origin "$GITHUB_SHA"
+            if ! git --git-dir="$MIRROR" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+              echo "::error::commit $GITHUB_SHA not found after fetch"
+              exit 1
+            fi
+          fi
+
+          echo "→ Exporting pristine tree of $GITHUB_SHA..."
+          rm -rf -- "$SRC"
+          mkdir -p "$SRC"
+          git --git-dir="$MIRROR" archive --format=tar "$GITHUB_SHA" | tar -x -C "$SRC"
+
+          # Sanity: build inputs present, no secrets/runtime state in context
+          for f in Dockerfile docker-compose.yml go.mod go.sum web/web.go; do
+            if [ ! -e "$SRC/$f" ]; then
+              echo "::error::missing build input $SRC/$f in commit tree"
+              exit 1
+            fi
+          done
+          if [ -e "$SRC/.env" ] || [ -e "$SRC/data" ]; then
+            echo "::error::pristine build context contains .env or data/"
+            exit 1
+          fi
+
+          # Build-context override: image is built ONLY from the pristine tree.
+          # The live compose file keeps runtime semantics unchanged.
+          printf 'services:\n  gateway:\n    build:\n      context: %s\n' "$SRC" > "$OVERRIDE"
+
+          echo "→ Building gateway image from pristine tree..."
+          docker compose -f "$SRC/docker-compose.yml" -f "$OVERRIDE" \
+            --project-directory /home/b14/aimanager build gateway
           echo "→ Starting core + gateway..."
-          docker compose up -d
+          docker compose -f "$SRC/docker-compose.yml" -f "$OVERRIDE" \
+            --project-directory /home/b14/aimanager up -d
           sleep 5
+          echo "DEPLOY_SRC=$SRC" >> "$GITHUB_ENV"
 
       - name: Verify
         run: |
           set -euo pipefail
+          SRC="${DEPLOY_SRC:-/home/b14/.cache/aimanager-deploy/src/$GITHUB_SHA}"
+          OVERRIDE=/home/b14/.cache/aimanager-deploy/build-context.override.yml
           echo "→ Verifying..."
-          docker compose ps --format "{{.Name}} {{.Status}}" | tee /tmp/compose-ps.txt
+          docker compose -f "$SRC/docker-compose.yml" -f "$OVERRIDE" \
+            --project-directory /home/b14/aimanager ps --format "{{.Name}} {{.Status}}" | tee /tmp/compose-ps.txt
           grep -q "^9router_gateway Up" /tmp/compose-ps.txt
           grep -q "^9router Up" /tmp/compose-ps.txt
           curl -sf http://127.0.0.1:20129/healthz && echo " gateway healthz OK"
@@ -78,8 +134,8 @@ jobs:
             exit 0
           fi
           SHA_SHORT="${GITHUB_SHA:0:7}"
-          printf -v MSG '✅ <b>Deploy sukses</b> — <code>aimanager</code>\n• Branch: <code>%s</code>\n• Commit: <code>%s</code> — <code>%s</code>\n• Event: <code>%s</code>\n• Run: <a href="%s">#%s</a>\n• Service: aktif &amp; healthz OK' "$GITHUB_REF_NAME" "$SHA_SHORT" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "$GITHUB_RUN_NUMBER"
-          
+          printf -v MSG '✅ <b>Deploy sukses</b> — <code>aimanager</code>\n• Branch: <code>%s</code>\n• Commit: <code>%s</code> — <code>%s</code>\n• Event: <code>%s</code>\n• Run: <a href="%s">#%s</a>\n• Service: aktif &amp; healthz OK (build dari pristine commit tree)' "$GITHUB_REF_NAME" "$SHA_SHORT" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "$GITHUB_RUN_NUMBER"
+
           CHAT_ID="${TG_CHAT_ID%%:*}"
           THREAD_ARGS=()
           if [[ "${TG_CHAT_ID}" == *":"* ]]; then
@@ -112,7 +168,7 @@ jobs:
           fi
           SHA_SHORT="${GITHUB_SHA:0:7}"
           printf -v MSG '❌ <b>Deploy GAGAL</b> — <code>aimanager</code>\n• Branch: <code>%s</code>\n• Commit: <code>%s</code> — <code>%s</code>\n• Event: <code>%s</code>\n• Run: <a href="%s">#%s</a>\n• Detail: <a href="%s">lihat logs</a>' "$GITHUB_REF_NAME" "$SHA_SHORT" "$GITHUB_SHA" "$GITHUB_EVENT_NAME" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" "$GITHUB_RUN_NUMBER" "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          
+
           CHAT_ID="${TG_CHAT_ID%%:*}"
           THREAD_ARGS=()
           if [[ "${TG_CHAT_ID}" == *":"* ]]; then
