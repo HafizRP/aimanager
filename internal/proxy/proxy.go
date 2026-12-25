@@ -465,6 +465,17 @@ func (p *GatewayProxy) doUpstreamWithRetry(req *http.Request, bodyBytes []byte, 
 		}
 		p.health.Record(resp.StatusCode, false)
 		if retryableStatus(resp.StatusCode) && !statusRetried && req.Context().Err() == nil {
+			// A provider quota / usage-limit rejection is permanent for the
+			// current quota window: the limit does not reset within the retry
+			// delay, so a retry can only double the latency the client waits.
+			// Detect it and fail fast with the upstream status instead.
+			if probe, restore := peekBody(resp); IsQuotaExhaustion(probe) {
+				restore()
+				if cb != nil {
+					cb.RecordFailure()
+				}
+				return resp, attempts
+			}
 			statusRetried = true
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
@@ -853,12 +864,23 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 
 	// Copy headers (end-to-end only)
 	copyEndToEndHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
+
+	// An upstream provider quota rejection often arrives wrapped in a 502 by
+	// the core ("[429]: {...FreeUsageLimitError...}"). Forwarding that as a
+	// 502 tells the client "bad gateway — retry immediately", which
+	// hot-loops against an exhausted quota. Surface it as 429 + Retry-After so
+	// the client backs off until the quota window resets.
+	statusCode := resp.StatusCode
+	if statusCode >= 500 && IsQuotaExhaustion(respBytes) {
+		statusCode = http.StatusTooManyRequests
+		w.Header().Set("Retry-After", "60")
+	}
+	w.WriteHeader(statusCode)
 	_, _ = w.Write(respBytes)
 
 	// Log request
 	errMsg := ""
-	if resp.StatusCode >= 400 {
+	if statusCode >= 400 {
 		errMsg = fmt.Sprintf("Upstream returned HTTP %d", resp.StatusCode)
 		if detail := extractUpstreamError(respBytes); detail != "" {
 			errMsg += ": " + detail
@@ -874,7 +896,7 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 		PromptTokens:     promptTokens,
 		CompletionTokens: completionTokens,
 		TotalTokens:      totalTokens,
-		StatusCode:       resp.StatusCode,
+		StatusCode:       statusCode,
 		DurationMs:       duration,
 		ClientIP:         clientIP,
 		RequestID:        requestIDFor(r),
