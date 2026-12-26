@@ -70,6 +70,8 @@
       <button type="button" class="btn btn-sm btn-modern-ghost py-1 px-2 filter-pill" data-kind="new_ip" onclick="setFilterKind('new_ip')">IP Burst</button>
       <button type="button" class="btn btn-sm btn-modern-ghost py-1 px-2 filter-pill" data-kind="budget_cutoff" onclick="setFilterKind('budget_cutoff')">Budget Cutoff</button>
       <button type="button" class="btn btn-sm btn-modern-ghost py-1 px-2 filter-pill" data-kind="self_heal" onclick="setFilterKind('self_heal')">Self-Heal</button>
+      <button type="button" class="btn btn-sm btn-modern-ghost py-1 px-2 filter-pill" data-kind="quota_threshold" onclick="setFilterKind('quota_threshold')">Quota Threshold</button>
+      <button type="button" class="btn btn-sm btn-modern-ghost py-1 px-2 filter-pill" data-kind="quota_exhausted" onclick="setFilterKind('quota_exhausted')">Quota Exhausted</button>
     </div>
     <div class="d-flex align-items-center gap-2" style="max-width: 280px; width: 100%;">
       <div class="input-group input-group-sm">
@@ -106,7 +108,7 @@ function formatWIB(isoString) {
   }
 }
 function kindBadge(k){
-  const m = { error_spike: ['rose','Error spike'], usage_spike: ['amber','Usage spike'], new_ip: ['indigo','IP burst'], budget_cutoff: ['gray','Budget cutoff'], self_heal: ['emerald','Self-heal'], circuit_breaker: ['rose','Circuit breaker'] };
+  const m = { error_spike: ['rose','Error spike'], usage_spike: ['amber','Usage spike'], new_ip: ['indigo','IP burst'], budget_cutoff: ['gray','Budget cutoff'], self_heal: ['emerald','Self-heal'], circuit_breaker: ['rose','Circuit breaker'], quota_threshold: ['amber','Quota threshold'], quota_exhausted: ['rose','Quota exhausted'] };
   const v = m[k] || ['gray', k];
   return `<span class="badge-modern badge-${v[0]}">${v[1]}</span>`;
 }
