@@ -513,6 +513,18 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 	var reqBodyMap map[string]interface{}
 	_ = json.Unmarshal(bodyBytes, &reqBodyMap)
 
+	// Normalize the stream flag for OpenAI chat-completions requests that
+	// omit it. OpenAI semantics default `stream` to false, but 9router Core
+	// treats an absent field differently: the upstream answer comes back
+	// mislabeled as text/event-stream (a JSON body plus a trailing
+	// "data: [DONE]"), and for combo models the core's empty-content peek
+	// then misreads that body as an empty SSE stream, walks every fallback
+	// candidate and returns a confusing 502 ("empty generation" wrapping a
+	// 429). Sending an explicit `stream: false` upstream makes the core
+	// return a clean application/json body, so non-streaming clients get
+	// spec-compliant responses and combos succeed.
+	bodyBytes = injectDefaultStreamFalse(bodyBytes, reqBodyMap)
+
 	requestedModel := ""
 	isStreamRequested := false
 	if reqBodyMap != nil {
@@ -924,6 +936,35 @@ func (p *GatewayProxy) handleNonStreamingResponse(w http.ResponseWriter, r *http
 		RequestBody:      reqBody,
 		ResponseText:     extractCompletionText(respBytes),
 	})
+}
+
+// injectDefaultStreamFalse returns the request body with an explicit
+// `"stream": false` injected when the client omitted the field entirely on an
+// OpenAI chat-completions request (detected by the presence of "messages").
+// All other fields are preserved byte-for-byte via json.RawMessage, so no
+// numeric fidelity is lost. Bodies that already carry a stream flag, are not
+// chat requests, or are not valid JSON objects are returned unchanged.
+func injectDefaultStreamFalse(bodyBytes []byte, reqBodyMap map[string]interface{}) []byte {
+	if reqBodyMap == nil {
+		return bodyBytes
+	}
+	if _, hasStream := reqBodyMap["stream"]; hasStream {
+		return bodyBytes
+	}
+	if _, isChat := reqBodyMap["messages"]; !isChat {
+		return bodyBytes
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(bodyBytes, &raw); err != nil {
+		return bodyBytes
+	}
+	raw["stream"] = json.RawMessage("false")
+	normalized, err := json.Marshal(raw)
+	if err != nil {
+		return bodyBytes
+	}
+	reqBodyMap["stream"] = false
+	return normalized
 }
 
 // extractUpstreamError pulls the human-readable error message out of an upstream
