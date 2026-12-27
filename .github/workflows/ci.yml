@@ -1,0 +1,181 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_BIN: /usr/local/go/bin/go
+  CI_DIR: /home/b14/.cache/aimanager-ci
+
+jobs:
+  verify:
+    # Never execute untrusted fork code on the self-hosted runner.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
+    steps:
+      # NOTE: no `actions/checkout` on purpose. The runner has no cached action
+      # downloads and this host sits behind CGNAT, so the workflow fetches the
+      # commit itself from a dedicated mirror. This also guarantees the shared
+      # server checkout is never mutated by a CI run (the deploy workflow made
+      # the same move for the same reason).
+      - name: Fetch commit into pristine tree
+        run: |
+          set -euo pipefail
+          LOCK_FILE=/tmp/aimanager-ci.lock
+          exec 9>"$LOCK_FILE"
+          if ! flock -w 600 9; then
+            echo "::error::timed out waiting for CI lock $LOCK_FILE"
+            exit 1
+          fi
+
+          MIRROR="$CI_DIR/repo.git"
+          SRC="$CI_DIR/src/$GITHUB_SHA"
+
+          mkdir -p "$CI_DIR/src"
+          if [ ! -d "$MIRROR" ]; then
+            echo "→ Bootstrapping CI mirror (first run)..."
+            git init --bare --quiet "$MIRROR"
+          fi
+          if ! git --git-dir="$MIRROR" remote get-url origin >/dev/null 2>&1; then
+            git --git-dir="$MIRROR" remote add origin https://github.com/HafizRP/aimanager.git
+          fi
+
+          echo "→ Fetching refs..."
+          fetch_ok=0
+          for attempt in 1 2 3 4 5; do
+            if git --git-dir="$MIRROR" fetch --force --prune --quiet origin \
+              '+refs/heads/*:refs/remotes/origin/*' \
+              '+refs/pull/*/head:refs/remotes/origin/pr-head/*' \
+              '+refs/pull/*/merge:refs/remotes/origin/pr-merge/*'; then
+              fetch_ok=1
+              break
+            fi
+            echo "::warning::git fetch attempt $attempt failed, retrying..."
+            sleep $((attempt * 2))
+          done
+          if [ "$fetch_ok" -ne 1 ]; then
+            echo "::error::git fetch failed after 5 attempts"
+            exit 1
+          fi
+
+          if ! git --git-dir="$MIRROR" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            echo "→ $GITHUB_SHA not in mirror refs yet, fetching by SHA..."
+            git --git-dir="$MIRROR" fetch --force --quiet origin "$GITHUB_SHA"
+          fi
+          if ! git --git-dir="$MIRROR" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::commit $GITHUB_SHA not found"
+            exit 1
+          fi
+
+          echo "→ Exporting pristine tree of $GITHUB_SHA..."
+          rm -rf -- "$SRC"
+          mkdir -p "$SRC"
+          git --git-dir="$MIRROR" archive --format=tar "$GITHUB_SHA" | tar -x -C "$SRC"
+
+          for f in go.mod go.sum web/web.go cmd/gateway/main.go; do
+            if [ ! -e "$SRC/$f" ]; then
+              echo "::error::missing source file $f in commit tree"
+              exit 1
+            fi
+          done
+
+          echo "CI_SRC=$SRC" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          cd "$CI_SRC"
+          echo "→ go build ./..."
+          "$GO_BIN" build ./...
+
+      - name: Vet
+        run: |
+          set -euo pipefail
+          cd "$CI_SRC"
+          echo "→ go vet ./..."
+          "$GO_BIN" vet ./...
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          cd "$CI_SRC"
+          echo "→ go test ./..."
+          "$GO_BIN" test ./...
+
+      - name: Race test (concurrency-sensitive packages)
+        run: |
+          set -euo pipefail
+          cd "$CI_SRC"
+          echo "→ go test -race ./internal/proxy/... ./internal/worker/... ./internal/eventbus/..."
+          "$GO_BIN" test -race -count=1 ./internal/proxy/... ./internal/worker/... ./internal/eventbus/...
+
+      # Scans ONLY added lines of the diff against master, so pre-existing
+      # occurrences in the repo (README badges, .env.example) do not trip it.
+      # Patterns are deliberately generic: no literal private IDs are embedded
+      # in this workflow, otherwise the workflow would flag itself.
+      - name: Secret leak scan (added lines only)
+        run: |
+          set -euo pipefail
+          MIRROR="$CI_DIR/repo.git"
+          BASE_SHA=$(git --git-dir="$MIRROR" rev-parse refs/remotes/origin/master 2>/dev/null || echo "")
+          if [ -z "$BASE_SHA" ]; then
+            echo "→ base ref unavailable, skipping leak scan"
+            exit 0
+          fi
+          if ! git --git-dir="$MIRROR" cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            echo "→ head commit unavailable, skipping leak scan"
+            exit 0
+          fi
+
+          DIFF_FILE=$(mktemp)
+          git --git-dir="$MIRROR" diff --unified=0 "$BASE_SHA" "$GITHUB_SHA" \
+            | grep '^+' | grep -v '^+++' > "$DIFF_FILE" || true
+
+          if [ ! -s "$DIFF_FILE" ]; then
+            echo "→ no added lines in diff, nothing to scan"
+            exit 0
+          fi
+
+          fail=0
+          scan() {
+            local label="$1"; shift
+            local pattern="$1"; shift
+            if grep -nEi "$pattern" "$DIFF_FILE" > /tmp/ci-leak-hit.txt 2>/dev/null; then
+              echo "::error::$label detected in added lines:"
+              sed -n '1,5p' /tmp/ci-leak-hit.txt
+              fail=1
+            fi
+          }
+
+          scan "GitHub token"            'gh[pousr]_[A-Za-z0-9]{20,}'
+          scan "gateway API key"        'sk-gw-[A-Za-z0-9]{16,}'
+          scan "Telegram bot token"     '[0-9]{8,10}:[A-Za-z0-9_-]{35}'
+          scan "9router CLI token"      'x-9r-cli-token[^A-Za-z0-9]{1,10}[0-9a-f]{16}'
+          scan "Tailscale CGNAT IP"     '\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'
+          scan "Telegram supergroup id" '\-100[0-9]{8,}'
+          scan "private core domain"    '\b[a-z0-9.-]*core[a-z0-9.-]*\.(my\.id|duckdns\.org|ngrok\.io|trycloudflare\.com)\b'
+
+          rm -f "$DIFF_FILE"
+
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::secret / private identifier leak scan FAILED"
+            exit 1
+          fi
+          echo "→ leak scan clean"
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          echo "✅ CI green — commit ${GITHUB_SHA}"
