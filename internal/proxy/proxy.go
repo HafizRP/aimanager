@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -660,17 +661,19 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 	}
 	if resp == nil {
 		duration := time.Since(startTime).Milliseconds()
-		errMsg := "Upstream 9router connection error after retry"
-		p.writeJSONError(w, http.StatusBadGateway, errMsg, "upstream_error")
+		statusCode, errMsg := upstreamFailureOutcome(r.Context())
+		if statusCode == http.StatusBadGateway {
+			p.writeJSONError(w, http.StatusBadGateway, errMsg, "upstream_error")
+		}
 
-		_ = p.repo.CreateRequestLog(r.Context(), &entity.RequestLog{
+		_ = p.repo.CreateRequestLog(context.Background(), &entity.RequestLog{
 			UserID:       user.ID,
 			APIKeyID:     key.ID,
 			Path:         r.URL.Path,
 			Method:       r.Method,
 			Model:        requestedModel,
 			IsStream:     isStreamRequested,
-			StatusCode:   http.StatusBadGateway,
+			StatusCode:   statusCode,
 			DurationMs:   duration,
 			ClientIP:     clientIP,
 			RequestID:    requestIDFor(r),
@@ -696,6 +699,22 @@ func (p *GatewayProxy) handleForwardRequest(w http.ResponseWriter, r *http.Reque
 
 	// Non-streaming response
 	p.handleNonStreamingResponse(w, r, resp, user, key, requestedModel, startTime, clientIP, len(bodyBytes), truncatePayload(bodyBytes, entity.MaxStoredRequestBody), cacheKey)
+}
+
+// upstreamFailureOutcome maps the request context state at the moment an
+// upstream call returned no response onto the status code and message recorded
+// in the request log. A client that hung up (or its own deadline fired) is NOT
+// an upstream fault: logging it as 502 "connection error" hides the real cause
+// and makes healthy upstreams look broken. context.Canceled maps to the
+// conventional nginx-style 499, context.DeadlineExceeded to 504.
+func upstreamFailureOutcome(ctx context.Context) (int, string) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.Canceled) {
+			return 499, "Client closed request while waiting for upstream"
+		}
+		return http.StatusGatewayTimeout, "Upstream 9router timeout: " + ctxErr.Error()
+	}
+	return http.StatusBadGateway, "Upstream 9router connection error after retry"
 }
 
 func truncatePayload(b []byte, max int) string {
