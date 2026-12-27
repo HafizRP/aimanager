@@ -167,6 +167,10 @@ func Run() error {
 	radar := worker.NewRadar(repo, notifier)
 	go radar.Start()
 
+	// 8a-2. Quota Watcher (warn at 80% / alert at 100% of a user's lifetime token quota)
+	quotaWatcher := worker.NewQuotaWatcher(repo, notifier)
+	go quotaWatcher.Start()
+
 	// 8b. Request Log Retention (prune request_logs/security_events/login_audits older than the window)
 	retention := worker.NewLogRetention(repo)
 	go retention.Start()
