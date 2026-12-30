@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -49,6 +50,62 @@ func (f *fakeRetentionStore) PurgeLoginAuditsBefore(ctx context.Context, before 
 func (f *fakeRetentionStore) CreateSecurityEvent(ctx context.Context, ev *entity.SecurityEvent) error {
 	f.events = append(f.events, *ev)
 	return nil
+}
+
+// fakeReclaimingStore additionally implements the optional freePageReclaimer
+// capability so the reclaim hook can be observed.
+type fakeReclaimingStore struct {
+	*fakeRetentionStore
+	reclaimCalls int
+	reclaimErr   error
+}
+
+func (f *fakeReclaimingStore) ReclaimFreePages(ctx context.Context) error {
+	f.reclaimCalls++
+	return f.reclaimErr
+}
+
+func TestLogRetention_ReclaimsFreePagesAfterPurge(t *testing.T) {
+	store := &fakeReclaimingStore{fakeRetentionStore: newFakeRetentionStore()}
+	lr := NewLogRetention(store)
+
+	if _, err := lr.RunOnce(context.Background()); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if store.reclaimCalls != 1 {
+		t.Fatalf("expected reclaim to run once after purge, got %d calls", store.reclaimCalls)
+	}
+}
+
+func TestLogRetention_ReclaimFailureDoesNotFailSweep(t *testing.T) {
+	store := &fakeReclaimingStore{
+		fakeRetentionStore: newFakeRetentionStore(),
+		reclaimErr:         errors.New("reclaim boom"),
+	}
+	lr := NewLogRetention(store)
+
+	res, err := lr.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("reclaim failure must not fail the sweep, got %v", err)
+	}
+	if store.reclaimCalls != 1 {
+		t.Fatalf("expected reclaim to be attempted once, got %d calls", store.reclaimCalls)
+	}
+	_ = res
+}
+
+func TestLogRetention_StoreWithoutReclaimerStillPurges(t *testing.T) {
+	store := newFakeRetentionStore()
+	store.purgedRequest = 7
+	lr := NewLogRetention(store)
+
+	res, err := lr.RunOnce(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.RequestLogs != 7 {
+		t.Fatalf("expected purge of 7 rows, got %+v", res)
+	}
 }
 
 func TestLogRetention_DefaultDays(t *testing.T) {

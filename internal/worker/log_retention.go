@@ -12,6 +12,27 @@ import (
 	"9router-gateway/internal/usecase"
 )
 
+// freePageReclaimer is an optional capability implemented by stores that can
+// return pages freed by DELETE back to the filesystem. It is probed with a
+// type assertion so that store implementations without the capability (test
+// fakes, read-only stores) keep working unchanged.
+type freePageReclaimer interface {
+	ReclaimFreePages(ctx context.Context) error
+}
+
+// reclaimFreePages asks the store to return freed pages to the filesystem.
+// Errors are logged and swallowed: reclaiming space is housekeeping and must
+// never fail a retention sweep.
+func reclaimFreePages(ctx context.Context, store any) {
+	reclaimer, ok := store.(freePageReclaimer)
+	if !ok {
+		return
+	}
+	if err := reclaimer.ReclaimFreePages(ctx); err != nil {
+		log.Warn().Err(err).Msg("Failed to reclaim freed database pages")
+	}
+}
+
 // LogRetentionStore is the persistence surface the retention worker needs.
 type LogRetentionStore interface {
 	GetSettingDefault(ctx context.Context, key, fallback string) string
@@ -78,6 +99,11 @@ func (lr *LogRetention) RunOnce(ctx context.Context) (usecase.PurgeResult, error
 	out.SecurityEvents, _ = lr.store.PurgeSecurityEventsBefore(ctx, cutoff)
 	out.LoginAudits, _ = lr.store.PurgeLoginAuditsBefore(ctx, cutoff)
 	lr.lastPurgeInfo = out
+
+	// Give the pages freed by the purge back to the filesystem. Without this the
+	// database file keeps the high-water mark of purged rows and only grows.
+	reclaimFreePages(ctx, lr.store)
+
 	return out, nil
 }
 
