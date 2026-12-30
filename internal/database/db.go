@@ -17,7 +17,12 @@ func InitDB(dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
 	}
 
-	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", dbPath)
+	// auto_vacuum=INCREMENTAL lets SQLite return pages freed by DELETE back to
+	// the filesystem. Without it (mode "none"), purged rows leave their pages
+	// stranded on the freelist and the database file only ever grows.
+	// The pragma is a no-op on databases created before this setting; those need
+	// a one-time `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;` to convert.
+	dsn := fmt.Sprintf("%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=auto_vacuum(2)", dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite database: %w", err)

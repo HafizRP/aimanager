@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
+
 	"9router-gateway/internal/entity"
 	"9router-gateway/internal/usecase"
 )
@@ -1005,6 +1007,61 @@ func (r *SQLiteRepo) PurgeLoginAuditsBefore(ctx context.Context, before time.Tim
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// reclaimBatchPages is how many `PRAGMA incremental_vacuum` statements are sent
+// per Exec call. The SQLite driver steps that pragma one page per statement,
+// so a page budget has to be expressed as a statement count.
+const reclaimBatchPages = 512
+
+// ReclaimFreePages returns pages freed by DELETE back to the filesystem so the
+// database file shrinks instead of only ever growing.
+//
+// It is a no-op on databases that are not in auto_vacuum=INCREMENTAL mode:
+// without incremental auto-vacuum SQLite keeps no page map to reclaim from and
+// the freed pages stay stranded in the file. Databases created before the
+// pragma was enabled need a one-time `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`.
+func (r *SQLiteRepo) ReclaimFreePages(ctx context.Context) error {
+	var mode int
+	if err := r.db.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		return fmt.Errorf("failed to read auto_vacuum mode: %w", err)
+	}
+	if mode != 2 {
+		return nil
+	}
+
+	var freelist int
+	if err := r.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freelist); err != nil {
+		return fmt.Errorf("failed to read freelist_count: %w", err)
+	}
+	if freelist <= 0 {
+		return nil
+	}
+
+	remaining := freelist
+	for remaining > 0 {
+		batch := reclaimBatchPages
+		if remaining < batch {
+			batch = remaining
+		}
+		var sb strings.Builder
+		sb.Grow(batch * len("PRAGMA incremental_vacuum;"))
+		for i := 0; i < batch; i++ {
+			sb.WriteString("PRAGMA incremental_vacuum;")
+		}
+		if _, err := r.db.ExecContext(ctx, sb.String()); err != nil {
+			return fmt.Errorf("failed to run incremental_vacuum: %w", err)
+		}
+		remaining -= batch
+	}
+
+	// Truncate the WAL so the reclaimed pages actually leave the main database
+	// file. Best effort: a busy checkpoint simply means the file shrinks on a
+	// later sweep instead.
+	if _, err := r.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		log.Warn().Err(err).Msg("Failed to truncate WAL after reclaiming free pages")
+	}
+	return nil
 }
 
 // GetRequestLogs returns paginated request logs with optional filters.

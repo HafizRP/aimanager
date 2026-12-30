@@ -1310,3 +1310,104 @@ func TestListFilteredSecurityEvents(t *testing.T) {
 		t.Errorf("expected 1 budget_cutoff event, got %d", len(budgets))
 	}
 }
+
+func TestReclaimFreePagesShrinksDatabase(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+
+	// The test database is created through database.InitDB, which enables
+	// auto_vacuum=INCREMENTAL. Verify that assumption holds, because reclaim is
+	// a no-op in the default "none" mode.
+	var mode int
+	if err := repo.rawDB.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		t.Fatalf("failed to read auto_vacuum: %v", err)
+	}
+	if mode != 2 {
+		t.Fatalf("expected auto_vacuum=2 (incremental), got %d", mode)
+	}
+
+	// Grow the database with enough rows to span many pages.
+	for i := 0; i < 3000; i++ {
+		l := &entity.RequestLog{
+			UserID:       "u-1",
+			Path:         "/v1/chat/completions",
+			Method:       "POST",
+			Model:        "free-only",
+			StatusCode:   200,
+			TotalTokens:  10,
+			RequestBody:  strings.Repeat("x", 200),
+			ResponseText: strings.Repeat("y", 200),
+			CreatedAt:    time.Now().UTC(),
+		}
+		if err := repo.CreateRequestLog(ctx, l); err != nil {
+			t.Fatalf("CreateRequestLog failed: %v", err)
+		}
+	}
+
+	var pagesBefore int
+	if err := repo.rawDB.QueryRow(`PRAGMA page_count`).Scan(&pagesBefore); err != nil {
+		t.Fatalf("failed to read page_count: %v", err)
+	}
+	if pagesBefore < 100 {
+		t.Fatalf("expected the database to grow, page_count=%d", pagesBefore)
+	}
+
+	// Purge everything older than the cutoff, then reclaim the freed pages.
+	cutoff := time.Now().UTC().Add(time.Hour)
+	removed, err := repo.PurgeRequestLogsBefore(ctx, cutoff)
+	if err != nil {
+		t.Fatalf("PurgeRequestLogsBefore failed: %v", err)
+	}
+	if removed == 0 {
+		t.Fatal("expected rows to be purged")
+	}
+
+	if err := repo.ReclaimFreePages(ctx); err != nil {
+		t.Fatalf("ReclaimFreePages failed: %v", err)
+	}
+
+	var pagesAfter, freelist int
+	if err := repo.rawDB.QueryRow(`PRAGMA page_count`).Scan(&pagesAfter); err != nil {
+		t.Fatalf("failed to read page_count: %v", err)
+	}
+	if err := repo.rawDB.QueryRow(`PRAGMA freelist_count`).Scan(&freelist); err != nil {
+		t.Fatalf("failed to read freelist_count: %v", err)
+	}
+
+	if pagesAfter >= pagesBefore {
+		t.Errorf("expected the database to shrink after reclaim: before=%d after=%d", pagesBefore, pagesAfter)
+	}
+	if freelist != 0 {
+		t.Errorf("expected freelist to be drained, got %d", freelist)
+	}
+}
+
+func TestReclaimFreePagesIsNoOpWithoutIncrementalAutoVacuum(t *testing.T) {
+	repo, cleanup := setupTestRepo(t)
+	defer cleanup()
+
+	ctx := context.Background()
+
+	// Force the database back to auto_vacuum=none to simulate a database
+	// created before the pragma was enabled.
+	if _, err := repo.rawDB.Exec(`PRAGMA auto_vacuum=NONE`); err != nil {
+		t.Fatalf("failed to set auto_vacuum: %v", err)
+	}
+	if _, err := repo.rawDB.Exec(`VACUUM`); err != nil {
+		t.Fatalf("failed to vacuum: %v", err)
+	}
+	var mode int
+	if err := repo.rawDB.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		t.Fatalf("failed to read auto_vacuum: %v", err)
+	}
+	if mode != 0 {
+		t.Fatalf("expected auto_vacuum=0 (none), got %d", mode)
+	}
+
+	// Reclaim must succeed without error and must not reclaim anything.
+	if err := repo.ReclaimFreePages(ctx); err != nil {
+		t.Fatalf("ReclaimFreePages should be a no-op, got error: %v", err)
+	}
+}
