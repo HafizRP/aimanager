@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -323,5 +324,53 @@ func TestProviderKeeper_SkipUnsupportedProviderTest(t *testing.T) {
 
 	if count := keeper.GetFailureCount("conn-cmc"); count != 0 {
 		t.Fatalf("expected failure count to be 0 for unsupported test, got %d", count)
+	}
+}
+
+func TestProviderKeeper_SkipCoreUnreachableProviderTest(t *testing.T) {
+	dbPath, db := setupTestDB(t)
+	defer db.Close()
+
+	// Insert active connection whose provider test cannot reach 9router Core.
+	_, err := db.Exec(`INSERT INTO providerConnections (id, provider, name, email, isActive)
+		VALUES ('conn-core-down', 'opencode-go', 'Pribadi', 'pribadi@example.com', 1)`)
+	if err != nil {
+		t.Fatalf("failed to insert conn: %v", err)
+	}
+
+	var mu sync.Mutex
+	toggled := false
+
+	mockCore := &upstream.MockCoreClient{
+		TestProviderFunc: func(ctx context.Context, id string) (map[string]interface{}, error) {
+			// 9router Core is unreachable (restart / network error): the provider
+			// health is unknown, so this must NOT count as a provider failure.
+			return nil, fmt.Errorf("core request failed: connection refused")
+		},
+		ToggleProviderFunc: func(ctx context.Context, id string, isActive bool) error {
+			mu.Lock()
+			defer mu.Unlock()
+			toggled = true
+			return nil
+		},
+	}
+
+	cfg := &config.Config{NineRouterDBPath: dbPath}
+	keeper := NewProviderKeeper(cfg, mockCore, nil)
+	keeper.SetFailureThreshold(1) // would trip immediately if treated as failure
+
+	// Multiple rounds: a persistent Core outage must never accumulate failures.
+	for i := 0; i < 3; i++ {
+		keeper.checkAndAutoDisable()
+	}
+
+	mu.Lock()
+	if toggled {
+		t.Fatalf("expected provider NOT to be toggled/disabled when core is unreachable")
+	}
+	mu.Unlock()
+
+	if count := keeper.GetFailureCount("conn-core-down"); count != 0 {
+		t.Fatalf("expected failure count to be 0 when core is unreachable, got %d", count)
 	}
 }
