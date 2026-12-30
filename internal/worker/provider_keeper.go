@@ -305,21 +305,36 @@ func (pk *ProviderKeeper) checkAndAutoDisable() {
 	}
 
 	for _, conn := range toTest {
-		testRes, err := pk.coreClient.TestProvider(ctx, conn.ID)
-		valid := false
-		if err == nil && testRes != nil {
-			if v, ok := testRes["valid"].(bool); ok && v {
-				valid = true
-			}
-			// Skip providers that 9router Core does not support testing for (e.g. commandcode)
-			if errMsg, ok := testRes["error"].(string); ok && strings.Contains(strings.ToLower(errMsg), "not supported") {
-				continue
-			}
-		}
-
 		dispName := conn.Name
 		if dispName == "" {
 			dispName = conn.Email
+		}
+
+		testRes, err := pk.coreClient.TestProvider(ctx, conn.ID)
+		if err != nil {
+			// 9router Core itself is unreachable or returned an HTTP error, so the
+			// provider's real health is UNKNOWN. Counting this as a provider
+			// failure lets a single Core restart trip the breaker for every
+			// connection at once and auto-disable healthy accounts.
+			log.Warn().
+				Str("id", conn.ID).
+				Str("provider", conn.Provider).
+				Str("name", dispName).
+				Err(err).
+				Msg("Provider health check inconclusive (core unreachable) - failure not counted")
+			continue
+		}
+
+		valid := false
+		if testRes != nil {
+			if v, ok := testRes["valid"].(bool); ok && v {
+				valid = true
+			}
+			// Skip providers that 9router Core does not support testing for (e.g. commandcode,
+			// custom-embedding). The provider is healthy, the test simply does not exist.
+			if errMsg, ok := testRes["error"].(string); ok && strings.Contains(strings.ToLower(errMsg), "not supported") {
+				continue
+			}
 		}
 
 		if valid {
