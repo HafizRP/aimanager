@@ -58,7 +58,7 @@ func (h *Handler) LogsPage(w http.ResponseWriter, r *http.Request) {
 		if !currentUser.IsAdmin() {
 			loginUser = currentUser.ID
 		}
-		loginAudits, totalLoginAudits, _ = h.repo.GetFilteredLoginAudits(ctx, loginUser, "", 25, 0)
+		loginAudits, totalLoginAudits, _ = h.repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{UserID: loginUser, Limit: 25})
 	}
 
 	h.render(w, r, "logs.html", "base.html", map[string]interface{}{

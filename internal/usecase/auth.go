@@ -152,8 +152,8 @@ func (s *AuthService) GetLoginAudits(ctx context.Context, limit, offset int) ([]
 }
 
 // GetFilteredLoginAudits retrieves paginated login audit records matching optional filters.
-func (s *AuthService) GetFilteredLoginAudits(ctx context.Context, userID, status string, limit, offset int) ([]entity.LoginAudit, int, error) {
-	return s.store.GetFilteredLoginAudits(ctx, userID, status, limit, offset)
+func (s *AuthService) GetFilteredLoginAudits(ctx context.Context, q LoginAuditQuery) ([]entity.LoginAudit, int, error) {
+	return s.store.GetFilteredLoginAudits(ctx, q)
 }
 
 // GetUserLoginAudits retrieves recent login audits for a specific user ID.

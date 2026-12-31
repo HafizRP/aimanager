@@ -10,6 +10,7 @@ import (
 
 	"9router-gateway/internal/database"
 	"9router-gateway/internal/entity"
+	"9router-gateway/internal/usecase"
 )
 
 func setupTestRepo(t *testing.T) (*SQLiteRepo, func()) {
@@ -1089,7 +1090,7 @@ func TestSQLiteRepo_LoginAudit(t *testing.T) {
 	}
 
 	// Fetch filtered audits
-	filteredStatus, fTotal, err := repo.GetFilteredLoginAudits(ctx, "", "failed", 10, 0)
+	filteredStatus, fTotal, err := repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{Status: "failed", Limit: 10})
 	if err != nil {
 		t.Fatalf("GetFilteredLoginAudits failed: %v", err)
 	}
@@ -1097,12 +1098,31 @@ func TestSQLiteRepo_LoginAudit(t *testing.T) {
 		t.Errorf("unexpected filteredStatus result: total=%d, len=%d", fTotal, len(filteredStatus))
 	}
 
-	filteredUser, uTotal, err := repo.GetFilteredLoginAudits(ctx, "audit-user-1", "success", 10, 0)
+	filteredUser, uTotal, err := repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{UserID: "audit-user-1", Status: "success", Limit: 10})
 	if err != nil {
 		t.Fatalf("GetFilteredLoginAudits for user failed: %v", err)
 	}
 	if uTotal != 1 || len(filteredUser) != 1 || filteredUser[0].Username != "audituser" {
 		t.Errorf("unexpected filteredUser result: total=%d, len=%d", uTotal, len(filteredUser))
+	}
+
+	// Date-range filter: a window covering everything, then a window with nothing.
+	now := time.Now().UTC()
+	past := now.Add(-24 * time.Hour)
+	future := now.Add(24 * time.Hour)
+	inRange, rTotal, err := repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{StartDate: &past, EndDate: &future, Limit: 10})
+	if err != nil {
+		t.Fatalf("GetFilteredLoginAudits with range failed: %v", err)
+	}
+	if rTotal != 2 || len(inRange) != 2 {
+		t.Errorf("expected 2 audits in range, got total=%d len=%d", rTotal, len(inRange))
+	}
+	empty, eTotal, err := repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{StartDate: &future, Limit: 10})
+	if err != nil {
+		t.Fatalf("GetFilteredLoginAudits empty range failed: %v", err)
+	}
+	if eTotal != 0 || len(empty) != 0 {
+		t.Errorf("expected 0 audits after future start, got total=%d len=%d", eTotal, len(empty))
 	}
 }
 
