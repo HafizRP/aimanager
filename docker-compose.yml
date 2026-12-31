@@ -11,14 +11,14 @@ services:
     restart: always
     ports:
       - "127.0.0.1:20128:20128"
-      - "${CORE_BIND_IP:-100.108.204.127}:20128:20128"
+      - "${CORE_BIND_IP:?set CORE_BIND_IP in .env}:20128:20128"
       # Gateway shares core's network namespace (see gateway.network_mode), so
       # the gateway HTTP port is published here. Core >=0.6.13 strips the
       # x-9r-cli-token header on non-loopback sockets, so the gateway must
       # reach 127.0.0.1:20128 from inside this netns or every management API
       # call returns HTTP 401.
       - "127.0.0.1:20129:20129"
-      - "${CORE_BIND_IP:-100.108.204.127}:20129:20129"
+      - "${CORE_BIND_IP:?set CORE_BIND_IP in .env}:20129:20129"
     environment:
       - PORT=20128
       - HOSTNAME=0.0.0.0
