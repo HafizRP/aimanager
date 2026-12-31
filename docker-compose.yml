@@ -11,7 +11,14 @@ services:
     restart: always
     ports:
       - "127.0.0.1:20128:20128"
-      - "${CORE_BIND_IP:-100.108.204.127}:20128:20128"
+      - "${CORE_BIND_IP:?set CORE_BIND_IP in .env}:20128:20128"
+      # Gateway shares core's network namespace (see gateway.network_mode), so
+      # the gateway HTTP port is published here. Core >=0.6.13 strips the
+      # x-9r-cli-token header on non-loopback sockets, so the gateway must
+      # reach 127.0.0.1:20128 from inside this netns or every management API
+      # call returns HTTP 401.
+      - "127.0.0.1:20129:20129"
+      - "${CORE_BIND_IP:?set CORE_BIND_IP in .env}:20129:20129"
     environment:
       - PORT=20128
       - HOSTNAME=0.0.0.0
@@ -30,13 +37,15 @@ services:
       start_period: 20s
 
   # 9router Gateway (Go reverse-proxy middleware in front of 9router Core)
-  # NOTE: runs on host network to reach core at 127.0.0.1:20128; core db is
-  # backfilled from the compose-managed core service above.
+  # NOTE: joins core's network namespace so its 127.0.0.1:20128 calls reach
+  # core from a loopback socket (core >=0.6.13 strips x-9r-cli-token on any
+  # non-loopback socket, which broke every management API call with HTTP 401).
+  # The gateway HTTP port (20129) is published on the core service above.
   gateway:
     build: .
     container_name: 9router_gateway
     restart: always
-    network_mode: host
+    network_mode: "service:core"
     environment:
       - PORT=20129
       - HOST=0.0.0.0
