@@ -335,6 +335,8 @@ func (h *Handler) APILoginAudits(w http.ResponseWriter, r *http.Request) {
 		filterUser = currentUser.ID
 	}
 	filterStatus := r.URL.Query().Get("status")
+	startDate := parseDateParam(r.URL.Query().Get("start_date"), false)
+	endDate := parseDateParam(r.URL.Query().Get("end_date"), true)
 
 	limitStr := r.URL.Query().Get("limit")
 	limit, _ := strconv.Atoi(limitStr)
@@ -347,7 +349,14 @@ func (h *Handler) APILoginAudits(w http.ResponseWriter, r *http.Request) {
 		offset = 0
 	}
 
-	audits, total, err := h.repo.GetFilteredLoginAudits(ctx, filterUser, filterStatus, limit, offset)
+	audits, total, err := h.repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{
+		UserID:    filterUser,
+		Status:    filterStatus,
+		StartDate: startDate,
+		EndDate:   endDate,
+		Limit:     limit,
+		Offset:    offset,
+	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -379,8 +388,14 @@ func (h *Handler) ExportLoginAudits(w http.ResponseWriter, r *http.Request) {
 		format = "csv"
 	}
 
-	// Fetch up to 5000 records for export
-	audits, _, err := h.repo.GetFilteredLoginAudits(ctx, filterUser, filterStatus, 5000, 0)
+	// Fetch up to 5000 records for export (date range keeps the payload bounded)
+	audits, _, err := h.repo.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{
+		UserID:    filterUser,
+		Status:    filterStatus,
+		StartDate: parseDateParam(r.URL.Query().Get("start_date"), false),
+		EndDate:   parseDateParam(r.URL.Query().Get("end_date"), true),
+		Limit:     5000,
+	})
 	if err != nil {
 		http.Error(w, "Failed to retrieve login audits", http.StatusInternalServerError)
 		return

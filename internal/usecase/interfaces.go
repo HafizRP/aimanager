@@ -9,6 +9,17 @@ import (
 
 // ---- Core gateway data source (users, keys, logs, sessions) ----
 type (
+	// LoginAuditQuery filters login audit records. A zero-value range (nil
+	// dates) matches every record; dates are inclusive bounds in UTC.
+	LoginAuditQuery struct {
+		UserID    string
+		Status    string
+		StartDate *time.Time
+		EndDate   *time.Time
+		Limit     int
+		Offset    int
+	}
+
 	UserStore interface {
 		GetUserByID(ctx context.Context, id string) (*entity.User, error)
 		GetUserByUsername(ctx context.Context, username string) (*entity.User, error)
@@ -99,7 +110,7 @@ type (
 	LoginAuditStore interface {
 		RecordLoginAudit(ctx context.Context, audit *entity.LoginAudit) error
 		GetLoginAudits(ctx context.Context, limit, offset int) ([]entity.LoginAudit, int, error)
-		GetFilteredLoginAudits(ctx context.Context, userID, status string, limit, offset int) ([]entity.LoginAudit, int, error)
+		GetFilteredLoginAudits(ctx context.Context, q LoginAuditQuery) ([]entity.LoginAudit, int, error)
 		GetUserLoginAudits(ctx context.Context, userID string, limit int) ([]entity.LoginAudit, error)
 	}
 

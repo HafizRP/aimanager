@@ -390,17 +390,27 @@ func (f *fakeStore) RecordLoginAudit(ctx context.Context, audit *entity.LoginAud
 }
 
 func (f *fakeStore) GetLoginAudits(ctx context.Context, limit, offset int) ([]entity.LoginAudit, int, error) {
-	return f.GetFilteredLoginAudits(ctx, "", "", limit, offset)
+	return f.GetFilteredLoginAudits(ctx, LoginAuditQuery{Limit: limit, Offset: offset})
 }
 
-func (f *fakeStore) GetFilteredLoginAudits(ctx context.Context, userID, status string, limit, offset int) ([]entity.LoginAudit, int, error) {
+func (f *fakeStore) GetFilteredLoginAudits(ctx context.Context, q LoginAuditQuery) ([]entity.LoginAudit, int, error) {
+	limit, offset := q.Limit, q.Offset
+	if limit <= 0 {
+		limit = 50
+	}
 	var filtered []entity.LoginAudit
 	for i := len(f.loginAudits) - 1; i >= 0; i-- {
 		a := f.loginAudits[i]
-		if userID != "" && (a.UserID == nil || *a.UserID != userID) {
+		if q.UserID != "" && (a.UserID == nil || *a.UserID != q.UserID) {
 			continue
 		}
-		if status != "" && a.Status != status {
+		if q.Status != "" && a.Status != q.Status {
+			continue
+		}
+		if q.StartDate != nil && a.CreatedAt.Before(*q.StartDate) {
+			continue
+		}
+		if q.EndDate != nil && a.CreatedAt.After(*q.EndDate) {
 			continue
 		}
 		filtered = append(filtered, a)
@@ -491,11 +501,11 @@ func TestAuthService_Authenticate(t *testing.T) {
 	if err != nil || len(userAudits) != 2 {
 		t.Fatalf("expected 2 user login audits, got %d err=%v", len(userAudits), err)
 	}
-	filteredSuccess, sTotal, err := svc.GetFilteredLoginAudits(ctx, "u1", "success", 10, 0)
+	filteredSuccess, sTotal, err := svc.GetFilteredLoginAudits(ctx, LoginAuditQuery{UserID: "u1", Status: "success", Limit: 10})
 	if err != nil || sTotal != 1 || len(filteredSuccess) != 1 {
 		t.Fatalf("expected 1 success audit, got total=%d err=%v", sTotal, err)
 	}
-	filteredFailed, fTotal, err := svc.GetFilteredLoginAudits(ctx, "", "failed", 10, 0)
+	filteredFailed, fTotal, err := svc.GetFilteredLoginAudits(ctx, LoginAuditQuery{Status: "failed", Limit: 10})
 	if err != nil || fTotal != 1 || len(filteredFailed) != 1 {
 		t.Fatalf("expected 1 failed audit, got total=%d err=%v", fTotal, err)
 	}

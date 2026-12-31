@@ -259,6 +259,14 @@
             <option value="suspended">Suspended Account</option>
           </select>
         </div>
+        <div class="col-md-4">
+          <label class="form-label small text-muted mb-1">From Date</label>
+          <input type="date" class="form-control form-control-modern form-control-sm" id="authFilterStartDate">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small text-muted mb-1">To Date</label>
+          <input type="date" class="form-control form-control-modern form-control-sm" id="authFilterEndDate">
+        </div>
         <div class="col-md-{{ if .IsAdmin }}4{{ else }}6{{ end }} d-flex gap-2">
           <button type="button" class="btn-modern-primary btn-sm w-100 py-1" onclick="fetchAuthLogs()"><i class="bi bi-funnel"></i> Apply Filter</button>
           <div class="dropdown">
@@ -725,6 +733,10 @@ async function fetchAuthLogs() {
     const status = document.getElementById('authFilterStatus')?.value || '';
     if (user) params.set('user_id', user);
     if (status) params.set('status', status);
+    const startDate = document.getElementById('authFilterStartDate')?.value || '';
+    const endDate = document.getElementById('authFilterEndDate')?.value || '';
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
     params.set('limit', String(AUTH_PAGE_SIZE));
     params.set('offset', String(authOffset));
 
@@ -817,7 +829,9 @@ function changeAuthPage(delta) {
 function exportLoginAudits(format) {
   const user = document.getElementById('authFilterUser')?.value || '';
   const status = document.getElementById('authFilterStatus')?.value || '';
-  const url = `/api/login-audits/export?format=${format}&user_id=${encodeURIComponent(user)}&status=${encodeURIComponent(status)}`;
+  const startDate = document.getElementById('authFilterStartDate')?.value || '';
+  const endDate = document.getElementById('authFilterEndDate')?.value || '';
+  const url = `/api/login-audits/export?format=${format}&user_id=${encodeURIComponent(user)}&status=${encodeURIComponent(status)}&start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`;
   window.location.href = url;
 }
 

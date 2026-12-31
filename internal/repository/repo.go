@@ -129,7 +129,7 @@ type SkillRepository interface {
 type LoginAuditRepository interface {
 	RecordLoginAudit(ctx context.Context, audit *entity.LoginAudit) error
 	GetLoginAudits(ctx context.Context, limit, offset int) ([]entity.LoginAudit, int, error)
-	GetFilteredLoginAudits(ctx context.Context, userID, status string, limit, offset int) ([]entity.LoginAudit, int, error)
+	GetFilteredLoginAudits(ctx context.Context, q usecase.LoginAuditQuery) ([]entity.LoginAudit, int, error)
 	GetUserLoginAudits(ctx context.Context, userID string, limit int) ([]entity.LoginAudit, error)
 }
 
@@ -2021,14 +2021,17 @@ func (r *SQLiteRepo) RecordLoginAudit(ctx context.Context, audit *entity.LoginAu
 
 // GetLoginAudits retrieves paginated login audit records.
 func (r *SQLiteRepo) GetLoginAudits(ctx context.Context, limit, offset int) ([]entity.LoginAudit, int, error) {
-	return r.GetFilteredLoginAudits(ctx, "", "", limit, offset)
+	return r.GetFilteredLoginAudits(ctx, usecase.LoginAuditQuery{Limit: limit, Offset: offset})
 }
 
-// GetFilteredLoginAudits retrieves paginated login audit records with optional user and status filters.
-func (r *SQLiteRepo) GetFilteredLoginAudits(ctx context.Context, userID, status string, limit, offset int) ([]entity.LoginAudit, int, error) {
+// GetFilteredLoginAudits retrieves paginated login audit records with optional
+// user, status, and date-range filters (dates are inclusive, UTC).
+func (r *SQLiteRepo) GetFilteredLoginAudits(ctx context.Context, q usecase.LoginAuditQuery) ([]entity.LoginAudit, int, error) {
+	limit := q.Limit
 	if limit <= 0 {
 		limit = 50
 	}
+	offset := q.Offset
 	if offset < 0 {
 		offset = 0
 	}
@@ -2036,13 +2039,21 @@ func (r *SQLiteRepo) GetFilteredLoginAudits(ctx context.Context, userID, status 
 	whereClauses := []string{"1=1"}
 	var args []any
 
-	if strings.TrimSpace(userID) != "" {
+	if strings.TrimSpace(q.UserID) != "" {
 		whereClauses = append(whereClauses, "la.user_id = ?")
-		args = append(args, strings.TrimSpace(userID))
+		args = append(args, strings.TrimSpace(q.UserID))
 	}
-	if strings.TrimSpace(status) != "" {
+	if strings.TrimSpace(q.Status) != "" {
 		whereClauses = append(whereClauses, "la.status = ?")
-		args = append(args, strings.TrimSpace(status))
+		args = append(args, strings.TrimSpace(q.Status))
+	}
+	if q.StartDate != nil {
+		whereClauses = append(whereClauses, "la.created_at >= ?")
+		args = append(args, q.StartDate.UTC().Format("2006-01-02 15:04:05"))
+	}
+	if q.EndDate != nil {
+		whereClauses = append(whereClauses, "la.created_at <= ?")
+		args = append(args, q.EndDate.UTC().Format("2006-01-02 15:04:05"))
 	}
 
 	whereSQL := strings.Join(whereClauses, " AND ")
