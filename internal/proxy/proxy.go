@@ -281,6 +281,14 @@ func (p *GatewayProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 
+	// 2d. Handle Special Endpoint: GET /v1/usage (self-service usage snapshot;
+	// exempt from endpoint-scope so restricted keys can still inspect usage)
+	cleanUsagePath := strings.TrimPrefix(r.URL.Path, "/api")
+	if (cleanUsagePath == "/v1/usage" || cleanUsagePath == "/usage") && r.Method == http.MethodGet {
+		p.handleGetUsage(w, r, user, key)
+		return
+	}
+
 	// 3. Handle Special Endpoint: GET /v1/models or /api/v1/models (Model Whitelist Filtering)
 	cleanPath := strings.TrimPrefix(r.URL.Path, "/api")
 	if (cleanPath == "/v1/models" || cleanPath == "/models") && r.Method == http.MethodGet {
